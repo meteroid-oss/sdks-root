@@ -1,5 +1,6 @@
 #:schema https://raw.githubusercontent.com/meteroid-oss/perseid/main/perseid.schema.json
 spec = "openapi.json"
+source = { repo = "meteroid-oss/meteroid", id = 666069735, target_id = 1407638656 }
 name = "Meteroid"
 sdks = ["rust", "typescript", "python", "go", "java", "csharp"]
 repo = "meteroid-oss/meteroid-{lang}"
