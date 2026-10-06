@@ -15,7 +15,8 @@ authors = ["Meteroid <hey@meteroid.com>"]
 package = "meteroid-rs"
 
 [typescript]
-package = "meteroid"
+package = "@meteroid/node"
+repo = "meteroid-oss/meteroid-node"
 
 [python]
 package = "meteroid"
