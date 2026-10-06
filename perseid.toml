@@ -12,7 +12,7 @@ homepage = "https://meteroid.com"
 authors = ["Meteroid <hey@meteroid.com>"]
 
 [rust]
-package = "meteroid"
+package = "meteroid-rs"
 
 [typescript]
 package = "meteroid"
