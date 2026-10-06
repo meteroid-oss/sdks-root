@@ -5,6 +5,7 @@ name = "Meteroid"
 sdks = ["rust", "typescript", "python", "go", "java", "csharp"]
 repo = "meteroid-oss/meteroid-{lang}"
 auto_merge = true
+webhooks = true
 
 [metadata]
 description = "Meteroid API client"
