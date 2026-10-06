@@ -1,0 +1,29 @@
+#:schema https://raw.githubusercontent.com/meteroid-oss/perseid/main/perseid.schema.json
+spec = "openapi.json"
+name = "Meteroid"
+sdks = ["rust", "typescript", "python", "go", "java", "csharp"]
+repo = "meteroid-oss/meteroid-{lang}"
+
+[metadata]
+description = "Meteroid API client"
+license = "Apache-2.0"
+homepage = "https://meteroid.com"
+authors = ["Meteroid <hey@meteroid.com>"]
+
+[rust]
+package = "meteroid"
+
+[typescript]
+package = "meteroid"
+
+[python]
+package = "meteroid"
+
+[go]
+package = "meteroid"
+
+[java]
+package = "com.meteroid"
+
+[csharp]
+package = "Meteroid"
