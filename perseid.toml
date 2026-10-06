@@ -4,6 +4,7 @@ source = { repo = "meteroid-oss/enterprise", id = 946937777, target_id = 1407638
 name = "Meteroid"
 sdks = ["rust", "typescript", "python", "go", "java", "csharp"]
 repo = "meteroid-oss/meteroid-{lang}"
+auto_merge = true
 
 [metadata]
 description = "Meteroid API client"
