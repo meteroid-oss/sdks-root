@@ -8534,6 +8534,651 @@
           }
         ]
       }
+    },
+    "/api/v1/webhooks/deliveries/{delivery_id}/resend": {
+      "post": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Resend a webhook delivery",
+        "description": "Re-queues the same event for the same endpoint. Fails if the endpoint is disabled.",
+        "operationId": "resend_webhook_delivery",
+        "parameters": [
+          {
+            "name": "delivery_id",
+            "in": "path",
+            "description": "Webhook delivery ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookDeliveryId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery re-queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDelivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Endpoint is disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Delivery not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/endpoints": {
+      "get": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "List webhook endpoints",
+        "operationId": "list_webhook_endpoints",
+        "responses": {
+          "200": {
+            "description": "List of webhook endpoints",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Create a webhook endpoint",
+        "description": "The signing secret is returned once, in this response only.",
+        "operationId": "create_webhook_endpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookEndpointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Webhook endpoint created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWebhookEndpoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant already has the maximum number of endpoints",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/endpoints/{endpoint_id}": {
+      "get": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Get a webhook endpoint",
+        "operationId": "get_webhook_endpoint",
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "path",
+            "description": "Webhook endpoint ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookEndpointId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Webhook endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook endpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Delete a webhook endpoint",
+        "description": "The endpoint is archived and its pending deliveries are cancelled.",
+        "operationId": "delete_webhook_endpoint",
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "path",
+            "description": "Webhook endpoint ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookEndpointId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Webhook endpoint deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook endpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Update a webhook endpoint",
+        "description": "Omitted fields are left untouched. Re-enabling a disabled endpoint resets its\nconsecutive failure count.",
+        "operationId": "update_webhook_endpoint",
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "path",
+            "description": "Webhook endpoint ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookEndpointId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWebhookEndpointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook endpoint updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook endpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/endpoints/{endpoint_id}/deliveries": {
+      "get": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "List deliveries for a webhook endpoint",
+        "operationId": "list_webhook_deliveries",
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "path",
+            "description": "Webhook endpoint ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookEndpointId"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only return deliveries in this state.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookDeliveryStatus"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Page number (0-indexed)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Number of items per page",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of deliveries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook endpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/endpoints/{endpoint_id}/rotate-secret": {
+      "post": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Rotate a webhook endpoint secret",
+        "description": "The previous secret keeps signing alongside the new one for 24 hours, so consumers\ncan roll over without dropping events.",
+        "operationId": "rotate_webhook_endpoint_secret",
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "path",
+            "description": "Webhook endpoint ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookEndpointId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New signing secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointSecret"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook endpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/endpoints/{endpoint_id}/secret": {
+      "get": {
+        "tags": [
+          "Webhook Endpoints"
+        ],
+        "summary": "Reveal a webhook endpoint secret",
+        "operationId": "get_webhook_endpoint_secret",
+        "parameters": [
+          {
+            "name": "endpoint_id",
+            "in": "path",
+            "description": "Webhook endpoint ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookEndpointId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signing secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpointSecret"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Webhook endpoint not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -10776,6 +11421,65 @@
           }
         }
       },
+      "CreateWebhookEndpointRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event types to subscribe to. Omit or leave empty to receive every event type."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookHeaderInput"
+            },
+            "description": "Custom headers sent with every delivery."
+          },
+          "rate_limit_per_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Deliveries started per second, at most (1 to 1000)."
+          },
+          "url": {
+            "type": "string",
+            "description": "HTTPS destination. Private and loopback addresses are rejected unless the\ninstance is configured to allow them."
+          }
+        }
+      },
+      "CreatedWebhookEndpoint": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookEndpoint"
+          },
+          {
+            "type": "object",
+            "required": [
+              "secret"
+            ],
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The signing secret is returned in full here and never again outside the reveal\nand rotate endpoints."
+      },
       "CreditNote": {
         "type": "object",
         "required": [
@@ -11608,9 +12312,7 @@
       "CustomerCreateRequest": {
         "type": "object",
         "required": [
-          "invoicing_emails",
-          "currency",
-          "custom_taxes"
+          "currency"
         ],
         "properties": {
           "alias": {
@@ -12539,8 +13241,7 @@
         "required": [
           "event_id",
           "code",
-          "customer_id",
-          "timestamp"
+          "customer_id"
         ],
         "properties": {
           "code": {
@@ -12571,7 +13272,11 @@
             }
           },
           "timestamp": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
             "description": "RFC 3339 timestamp. Defaults to ingestion time if omitted.\nMust be between 24 hours ago and 1 hour from now. Set `allow_backfilling` to remove the past limit.",
             "example": "2026-01-15T10:30:00Z"
           }
@@ -14864,7 +15569,7 @@
             "format": "date-time"
           },
           "currency": {
-            "type": "string"
+            "$ref": "#/components/schemas/Currency"
           },
           "description": {
             "type": [
@@ -15168,7 +15873,7 @@
             "format": "date-time"
           },
           "currency": {
-            "type": "string"
+            "$ref": "#/components/schemas/Currency"
           },
           "id": {
             "$ref": "#/components/schemas/PlanVersionId"
@@ -18054,6 +18759,59 @@
           }
         }
       },
+      "UpdateWebhookEndpointRequest": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to leave unchanged; send `null` or an empty string to clear."
+          },
+          "disabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Re-enabling an endpoint also resets its consecutive failure count."
+          },
+          "event_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the subscription list. An empty array subscribes to every event type."
+          },
+          "headers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WebhookHeaderInput"
+            },
+            "description": "Replaces the custom header list. An empty array removes every header."
+          },
+          "rate_limit_per_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Omit to leave unchanged; send `null` to remove the rate limit."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UsageFee": {
         "type": "object",
         "required": [
@@ -18221,6 +18979,309 @@
             }
           }
         }
+      },
+      "WebhookDelivery": {
+        "type": "object",
+        "description": "One event queued for one endpoint, with the state of its retry cycle.",
+        "required": [
+          "id",
+          "message_id",
+          "endpoint_id",
+          "event_type",
+          "status",
+          "attempt_count",
+          "manual",
+          "created_at"
+        ],
+        "properties": {
+          "attempt_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endpoint_id": {
+            "$ref": "#/components/schemas/WebhookEndpointId"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/WebhookDeliveryId"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_response_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "True when the delivery was created by a resend or a test event."
+          },
+          "message_id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "next_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WebhookDeliveryStatus"
+          }
+        }
+      },
+      "WebhookDeliveryId": {
+        "type": "string",
+        "format": "MeteroidId",
+        "examples": [
+          "whd_7n42DGM5Tflk9n8mt7Fhc7"
+        ]
+      },
+      "WebhookDeliveryListResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "pagination_meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookDelivery"
+            }
+          },
+          "pagination_meta": {
+            "$ref": "#/components/schemas/PaginationResponse"
+          }
+        }
+      },
+      "WebhookDeliveryStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "IN_FLIGHT",
+          "SUCCEEDED",
+          "FAILED",
+          "CANCELLED"
+        ]
+      },
+      "WebhookEndpoint": {
+        "type": "object",
+        "description": "A destination Meteroid POSTs signed event payloads to.",
+        "required": [
+          "id",
+          "url",
+          "event_types",
+          "disabled",
+          "consecutive_failures",
+          "max_in_flight",
+          "headers",
+          "needs_setup",
+          "created_at"
+        ],
+        "properties": {
+          "consecutive_failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failures since the last success, reset to 0 on any 2xx."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "disabled_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebhookEndpointDisabledReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Subscribed event types. Empty means every event type."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookHeader"
+            },
+            "description": "Custom headers sent with every delivery."
+          },
+          "id": {
+            "$ref": "#/components/schemas/WebhookEndpointId"
+          },
+          "last_failure_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "max_in_flight": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many deliveries this endpoint may have in flight at once. Read-only; it is\nset from the tenant's environment when the endpoint is created."
+          },
+          "needs_setup": {
+            "type": "boolean",
+            "description": "A sensitive header still waits for its value; the endpoint cannot be enabled\nuntil it is set."
+          },
+          "paused_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The endpoint was unreachable several times in a row: nothing is sent before\nthis time, then it is retried one delivery at a time until it answers again."
+          },
+          "rate_limit_per_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Deliveries started per second, at most."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "WebhookEndpointDisabledReason": {
+        "type": "string",
+        "enum": [
+          "MANUAL",
+          "AUTO_FAILURES",
+          "GONE"
+        ]
+      },
+      "WebhookEndpointId": {
+        "type": "string",
+        "format": "MeteroidId",
+        "examples": [
+          "whe_7n42DGM5Tflk9n8mt7Fhc7"
+        ]
+      },
+      "WebhookEndpointListResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEndpoint"
+            }
+          }
+        }
+      },
+      "WebhookEndpointSecret": {
+        "type": "object",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string"
+          }
+        }
+      },
+      "WebhookHeader": {
+        "type": "object",
+        "description": "A custom header sent with every delivery. A sensitive header never returns its\nvalue; `set` says whether it has one.",
+        "required": [
+          "name",
+          "sensitive",
+          "set"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WebhookHeaderInput": {
+        "type": "object",
+        "description": "A custom header to send with every delivery. A sensitive header is write-only:\nit is never returned, and on update sending it without a value keeps its value.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -18297,6 +19358,10 @@
     },
     {
       "name": "Usage"
+    },
+    {
+      "name": "Webhook Endpoints",
+      "description": "Manage outbound webhook endpoints and inspect their deliveries"
     }
   ],
   "webhooks": {
