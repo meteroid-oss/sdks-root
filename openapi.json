@@ -3291,6 +3291,16 @@
               }
             }
           },
+          "403": {
+            "description": "Custom properties are not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
             "description": "A definition with this key already exists",
             "content": {
@@ -3429,6 +3439,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CustomPropertyDefinition"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Custom properties are not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
                 }
               }
             }
@@ -7089,6 +7109,562 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/licenses": {
+      "get": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "List licenses",
+        "operationId": "list_licenses",
+        "parameters": [
+          {
+            "name": "customer_id",
+            "in": "query",
+            "description": "Filter by customer ID or alias",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subscription_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_revoked",
+            "in": "query",
+            "description": "Include revoked licenses. Default: false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Licenses, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Customer not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Issue a license",
+        "description": "Issues a license to a customer, optionally tied to one of its subscriptions. Online, the\nlicense is pending until their installation activates it with the returned one-time code.\nOffline, it is returned signed at once, for an installation that can't reach the server.",
+        "operationId": "issue_license",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueLicenseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "License issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueLicenseResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Licensing is not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Customer not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The subscription does not entitle its customer to a license",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/licenses/{license_id}": {
+      "get": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Get a license",
+        "operationId": "get_license",
+        "parameters": [
+          {
+            "name": "license_id",
+            "in": "path",
+            "description": "License ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LicenseId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "License details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/License"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "License not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/licenses/{license_id}/activation-code": {
+      "get": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Get a license's activation code",
+        "description": "Available until the license is activated or revoked.",
+        "operationId": "get_activation_code",
+        "parameters": [
+          {
+            "name": "license_id",
+            "in": "path",
+            "description": "License ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LicenseId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activation code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseActivationCode"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "License not found, or already activated or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/licenses/{license_id}/offline": {
+      "post": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Issue an offline license",
+        "description": "Signs a long-lived license for an air-gapped installation from an existing license, e.g. to\nrenew an offline license before it expires. Given an instance id, binds the license to it.",
+        "operationId": "issue_offline_license",
+        "parameters": [
+          {
+            "name": "license_id",
+            "in": "path",
+            "description": "License ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LicenseId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueOfflineLicenseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed offline license",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineLicense"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request, or the license is bound to another installation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Licensing is not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "License not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The license is revoked, or its subscription is not active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/licenses/{license_id}/revoke": {
+      "post": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Revoke a license",
+        "operationId": "revoke_license",
+        "parameters": [
+          {
+            "name": "license_id",
+            "in": "path",
+            "description": "License ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LicenseId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeLicenseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "License revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/License"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "License not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/licensing/signing-keys": {
+      "get": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Get the licensing signing keys",
+        "description": "The keys licenses are signed with, and the public endpoints installations talk to.",
+        "operationId": "get_signing_keys",
+        "responses": {
+          "200": {
+            "description": "Signing keys and endpoints",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseSigningKeysResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Licensing is not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
             "content": {
               "application/json": {
                 "schema": {
@@ -19642,6 +20218,91 @@
           "ive_7n42DGM5Tflk9n8mt7Fhc7"
         ]
       },
+      "IssueLicenseRequest": {
+        "type": "object",
+        "required": [
+          "customer_id"
+        ],
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID or alias"
+          },
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Offline only. The installation's id as it reports it, up to 255 characters without\nspaces: the license names it (`aud`) and stays bound to it. Without one, the license is\nnot tied to an installation."
+          },
+          "offline": {
+            "type": "boolean",
+            "description": "Delivers the license at once as a signed offline license, for an installation that\ncan't reach the license server: no activation code, no refresh. Default: false."
+          },
+          "subscription_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ties the license to this subscription of the customer: it is renewed while the\nsubscription is paid, and carries its plan's entitlements."
+          },
+          "validity_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Online: lifetime of each license token the installation refreshes, 1 to 31 days.\nDefault: 7. Offline: lifetime of the signed license, 1 to 400 days. Default: 365.",
+            "minimum": 0
+          }
+        }
+      },
+      "IssueLicenseResponse": {
+        "type": "object",
+        "required": [
+          "license"
+        ],
+        "properties": {
+          "activation_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Online: one-time code the customer enters in their installation to activate the license."
+          },
+          "license": {
+            "$ref": "#/components/schemas/License"
+          },
+          "offline_license": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Offline: the signed license (a JWT) to install in the installation."
+          }
+        }
+      },
+      "IssueOfflineLicenseRequest": {
+        "type": "object",
+        "required": [
+          "valid_days"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The installation's id as it reports it, up to 255 characters without spaces: the license\nnames it (`aud`) and stays bound to it. Without one, the license is not tied to one."
+          },
+          "valid_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lifetime of the offline license, 1 to 400 days.",
+            "minimum": 0
+          }
+        }
+      },
       "JsonConfigValue": {
         "type": "object",
         "description": "A structured (JSON) config value — the \"metadata\" case, several fields in one entitlement.",
@@ -19823,6 +20484,223 @@
           },
           "pagination_meta": {
             "$ref": "#/components/schemas/PaginationResponse"
+          }
+        }
+      },
+      "License": {
+        "type": "object",
+        "required": [
+          "id",
+          "customer_id",
+          "customer_name",
+          "status",
+          "auto_issued",
+          "validity_days",
+          "has_activation_code",
+          "created_at",
+          "revoked_immediately",
+          "offline"
+        ],
+        "properties": {
+          "auto_issued": {
+            "type": "boolean",
+            "description": "Issued automatically for a subscription to a plan that issues licenses."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "customer_id": {
+            "$ref": "#/components/schemas/CustomerId"
+          },
+          "customer_name": {
+            "type": "string"
+          },
+          "has_activation_code": {
+            "type": "boolean",
+            "description": "Whether the activation code can still be retrieved: only until activation or revocation."
+          },
+          "id": {
+            "$ref": "#/components/schemas/LicenseId"
+          },
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The installation the license is bound to, once activated."
+          },
+          "last_refreshed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "offline": {
+            "type": "boolean",
+            "description": "Issued as a signed offline license: never activated nor refreshed."
+          },
+          "plan_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "revoked_immediately": {
+            "type": "boolean",
+            "description": "Revoked to stop at once: the installation drops its license on its next refresh instead\nof keeping it until it expires."
+          },
+          "status": {
+            "$ref": "#/components/schemas/LicenseStatus"
+          },
+          "subscription_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validity_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lifetime of each license token the installation receives on refresh; for an offline\nlicense, the lifetime it was issued with.",
+            "minimum": 0
+          }
+        }
+      },
+      "LicenseActivationCode": {
+        "type": "object",
+        "required": [
+          "activation_code"
+        ],
+        "properties": {
+          "activation_code": {
+            "type": "string"
+          }
+        }
+      },
+      "LicenseId": {
+        "type": "string",
+        "format": "MeteroidId",
+        "examples": [
+          "lic_7n42DGM5Tflk9n8mt7Fhc7"
+        ]
+      },
+      "LicenseListResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/License"
+            }
+          }
+        }
+      },
+      "LicenseSigningKey": {
+        "type": "object",
+        "required": [
+          "kid",
+          "public_key_pem",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kid": {
+            "type": "string",
+            "description": "The key id, the `kid` header of the licenses it signs."
+          },
+          "public_key_pem": {
+            "type": "string",
+            "description": "Ed25519 public key, PEM-encoded."
+          },
+          "retired_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LicenseSigningKeyStatus"
+          }
+        }
+      },
+      "LicenseSigningKeyStatus": {
+        "type": "string",
+        "title": "LicenseSigningKeyStatus",
+        "enum": [
+          "ACTIVE",
+          "RETIRED"
+        ]
+      },
+      "LicenseSigningKeysResponse": {
+        "type": "object",
+        "required": [
+          "keys",
+          "endpoints"
+        ],
+        "properties": {
+          "endpoints": {
+            "$ref": "#/components/schemas/LicensingEndpoints"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseSigningKey"
+            },
+            "description": "Active key first. The first key is created on first issue."
+          }
+        }
+      },
+      "LicenseStatus": {
+        "type": "string",
+        "title": "LicenseStatus",
+        "enum": [
+          "PENDING",
+          "ACTIVE",
+          "REVOKED"
+        ]
+      },
+      "LicensingEndpoints": {
+        "type": "object",
+        "description": "The public endpoints your installations talk to.",
+        "required": [
+          "jwks_url",
+          "activate_url",
+          "refresh_url",
+          "events_url"
+        ],
+        "properties": {
+          "activate_url": {
+            "type": "string"
+          },
+          "events_url": {
+            "type": "string"
+          },
+          "jwks_url": {
+            "type": "string"
+          },
+          "refresh_url": {
+            "type": "string"
           }
         }
       },
@@ -20953,6 +21831,18 @@
           }
         }
       },
+      "OfflineLicense": {
+        "type": "object",
+        "required": [
+          "license"
+        ],
+        "properties": {
+          "license": {
+            "type": "string",
+            "description": "The signed license (a JWT) to install in the air-gapped installation."
+          }
+        }
+      },
       "OnboardingLinkResponse": {
         "type": "object",
         "description": "Result of creating an onboarding link",
@@ -21559,6 +22449,10 @@
           },
           "id": {
             "$ref": "#/components/schemas/PlanId"
+          },
+          "issues_license": {
+            "type": "boolean",
+            "description": "Subscriptions to this plan are issued a software license automatically."
           },
           "minimum_commitment": {
             "oneOf": [
@@ -22871,6 +23765,15 @@
               "null"
             ],
             "description": "Optional hint about the token type (access_token or refresh_token)"
+          }
+        }
+      },
+      "RevokeLicenseRequest": {
+        "type": "object",
+        "properties": {
+          "immediately": {
+            "type": "boolean",
+            "description": "Stop at once: the installation drops its license on its next refresh. Otherwise the\nlicense keeps working until it expires, and is not renewed."
           }
         }
       },
@@ -26951,6 +27854,10 @@
       "name": "Invoices"
     },
     {
+      "name": "Licenses",
+      "description": "Licenses for your customers' self-hosted installations: signed tokens carrying their plan's entitlements, activated and refreshed by the installation over the public licensing endpoints."
+    },
+    {
       "name": "Meteroid",
       "description": "Meteroid API"
     },
@@ -27803,7 +28710,7 @@
                 "name": "Api Calls",
                 "code": "api_calls",
                 "aggregation_type": "COUNT",
-                "created_at": "1970-01-01T00:00:00",
+                "created_at": "1970-01-01T00:00:00.000Z",
                 "product_family_id": "pf_7n42DGM5Tflk9n8mt7Fhc7",
                 "timestamp": "1970-01-01T00:00:00.000Z"
               }
@@ -27839,7 +28746,7 @@
                 "name": "Api Calls",
                 "code": "api_calls",
                 "aggregation_type": "COUNT",
-                "created_at": "1970-01-01T00:00:00",
+                "created_at": "1970-01-01T00:00:00.000Z",
                 "product_family_id": "pf_7n42DGM5Tflk9n8mt7Fhc7",
                 "timestamp": "1970-01-01T00:00:00.000Z"
               }
@@ -27875,7 +28782,7 @@
                 "name": "Api Calls",
                 "code": "api_calls",
                 "aggregation_type": "COUNT",
-                "created_at": "1970-01-01T00:00:00",
+                "created_at": "1970-01-01T00:00:00.000Z",
                 "product_family_id": "pf_7n42DGM5Tflk9n8mt7Fhc7",
                 "timestamp": "1970-01-01T00:00:00.000Z"
               }
