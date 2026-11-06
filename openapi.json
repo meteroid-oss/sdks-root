@@ -5210,7 +5210,7 @@
           "Customers"
         ],
         "summary": "Generate a portal token for a customer",
-        "description": "Generates a JWT token that grants access to the customer portal.\nThe token can be used to access invoices, payment methods, and other portal features.",
+        "description": "Generates an opaque token that grants access to the customer portal. A call may return the\ntoken of an earlier call with the same scopes, with up to 10% less lifetime: rely on `expires_at`.\nThe token can be used to access invoices, payment methods, and other portal features.",
         "operationId": "create_portal_token",
         "parameters": [
           {
@@ -5789,7 +5789,7 @@
             }
           },
           "403": {
-            "description": "Automatic top-ups are not included in the plan: turning one on or changing its terms is refused",
+            "description": "Automatic top-ups are not enabled for this organization: turning one on or changing its terms is refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -8987,7 +8987,7 @@
             }
           },
           "403": {
-            "description": "Minimum commitments are not included in the plan: introducing or changing one is refused",
+            "description": "Minimum commitments are not enabled for this organization: introducing or changing one is refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -9218,7 +9218,7 @@
             }
           },
           "403": {
-            "description": "Minimum commitments are not included in the plan: introducing or changing one is refused",
+            "description": "Minimum commitments are not enabled for this organization: introducing or changing one is refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -11237,6 +11237,16 @@
               }
             }
           },
+          "403": {
+            "description": "Usage costs are not enabled for this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Customer or billable metric not found",
             "content": {
@@ -11367,6 +11377,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usage costs are not enabled for this organization",
             "content": {
               "application/json": {
                 "schema": {
@@ -11727,6 +11747,16 @@
               }
             }
           },
+          "403": {
+            "description": "Usage costs are not enabled for this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Subscription or billable metric not found",
             "content": {
@@ -11857,6 +11887,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Usage costs are not enabled for this organization",
             "content": {
               "application/json": {
                 "schema": {
@@ -18394,7 +18434,7 @@
           },
           "token": {
             "type": "string",
-            "description": "JWT token for portal access"
+            "description": "Opaque token for portal access"
           }
         }
       },
@@ -18567,7 +18607,8 @@
           "FRAUD",
           "PROCESSING_ERROR",
           "OTHER",
-          "DO_NOT_RETRY"
+          "DO_NOT_RETRY",
+          "UNCONFIRMED"
         ]
       },
       "DoubleSegmentationMatrix": {
@@ -27908,10 +27949,6 @@
       "description": "Licenses for your customers' self-hosted installations: signed tokens carrying their plan's entitlements, activated and refreshed by the installation over the public licensing endpoints."
     },
     {
-      "name": "Meteroid",
-      "description": "Meteroid API"
-    },
-    {
       "name": "Metrics"
     },
     {
@@ -28501,7 +28538,7 @@
     "invoice.consolidated": {
       "post": {
         "summary": "invoice.consolidated webhook",
-        "description": "An invoice was merged into a consolidated invoice and is superseded by its parent",
+        "description": "An invoice was merged into a consolidated invoice and is superseded by its parent. Sent only for invoicing entities that consolidate recurring invoices, an Enterprise edition setting",
         "operationId": "webhook_invoice_consolidated",
         "tags": [
           "webhooks"
