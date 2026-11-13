@@ -7407,7 +7407,7 @@
           "Licenses"
         ],
         "summary": "Get a license's activation code",
-        "description": "Available until the license is activated or revoked.",
+        "description": "Available until the license is activated or revoked; for an ephemeral license, until revoked.",
         "operationId": "get_activation_code",
         "parameters": [
           {
@@ -20319,6 +20319,15 @@
             "type": "string",
             "description": "Customer ID or alias"
           },
+          "ephemeral_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Ephemeral, for CI and other short-lived installations: the activation code can be used\nany number of times, each activation gets a license of this many hours (1 to 24) for the\ninstallation activating, and nothing is refreshed. Not with `offline` or `validity_days`.",
+            "minimum": 0
+          },
           "instance_id": {
             "type": [
               "string",
@@ -20359,7 +20368,7 @@
               "string",
               "null"
             ],
-            "description": "Online: one-time code the customer enters in their installation to activate the license."
+            "description": "Online: one-time code the customer enters in their installation to activate the license.\nEphemeral: the reusable code, e.g. a CI secret."
           },
           "license": {
             "$ref": "#/components/schemas/License"
@@ -20606,6 +20615,15 @@
           },
           "customer_name": {
             "type": "string"
+          },
+          "ephemeral_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Ephemeral: each activation of the reusable code gets a license of this many hours.",
+            "minimum": 0
           },
           "has_activation_code": {
             "type": "boolean",
