@@ -6124,6 +6124,262 @@
         ]
       }
     },
+    "/api/v1/events/{event_id}/amend": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Amend an event",
+        "description": "Replaces the timestamp and the properties of an ingested event. The code and the customer\ncannot change: void the event and send a new one instead. The change is applied asynchronously,\nin order with the event's other copies.\n\nOnly events ingested in the last 35 days can be amended, and neither their current nor their\nnew timestamp can be in an invoiced period. Tenants that keep the last copy of an event correct\nit by sending it again instead.\n\nAn event is found once metering has stored it: a just-ingested event can still return `404`.\nWait until an amend is visible before sending the next change to the same event; concurrent\nchanges resolve by `ingested_at`, the latest wins.",
+        "operationId": "amend_event",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "description": "Event ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AmendEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The amend is queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input, a timestamp outside the ingest window, or a tenant keeping the last copy of events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Event corrections are not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live event with this ID for the customer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The event or its new timestamp is in an invoiced period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many event changes, retry later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Metering is unavailable, retry later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events/{event_id}/void": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Void an event",
+        "description": "Cancels an ingested event: it no longer counts in usage. The change is applied asynchronously,\nin order with the event's other copies.\n\nOnly events ingested in the last 35 days, outside an invoiced period, can be voided. Tenants\nthat keep the last copy of an event correct it by sending it again instead.\n\nAn event is found once metering has stored it: a just-ingested event can still return `404`,\nand so does a retried void once the first one is applied. Wait until a change is visible\nbefore sending the next one to the same event; concurrent changes resolve by `ingested_at`.",
+        "operationId": "void_event",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "description": "Event ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The void is queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input, or a tenant keeping the last copy of events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Event corrections are not included in the plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live event with this ID for the customer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The event is in an invoiced period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many event changes, retry later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Metering is unavailable, retry later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/features": {
       "get": {
         "tags": [
@@ -13463,6 +13719,57 @@
           }
         }
       },
+      "AmendEventRequest": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "properties"
+        ],
+        "properties": {
+          "allow_backfilling": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Allow a timestamp more than 1 day in the past. Defaults to `false`."
+          },
+          "customer_alias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "External customer alias of the event. Set this or `customer_id`."
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Meteroid customer ID of the event. Set this or `customer_alias`."
+          },
+          "properties": {
+            "type": "object",
+            "description": "The corrected properties. They replace the stored ones.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "example": {
+              "region": "us-east-1",
+              "tier": "pro",
+              "bytes": "2048"
+            }
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 timestamp of the corrected event.\nMust be between 24 hours ago and 1 hour from now. Set `allow_backfilling` to remove the past limit.",
+            "example": "2026-01-15T10:30:00Z"
+          }
+        }
+      },
       "AppliedCoupon": {
         "type": "object",
         "required": [
@@ -19650,6 +19957,20 @@
           }
         }
       },
+      "EventChangeResponse": {
+        "type": "object",
+        "required": [
+          "ingested_at"
+        ],
+        "properties": {
+          "ingested_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 stamp of the queued change, with nanoseconds. Changes to the same event resolve by\nthis stamp: the latest wins.",
+            "example": "2026-01-15T10:30:00.123456789Z"
+          }
+        }
+      },
       "EventId": {
         "type": "string",
         "format": "MeteroidId",
@@ -20274,6 +20595,11 @@
             ],
             "format": "date",
             "description": "The period/moment this invoice is about — the subscription period start, or the invoice's\nown date for manual/one-off. Stable and always present, distinct from `invoice_date` (the\nemission date). Shown as \"Invoice date\"."
+          },
+          "carried_balance": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Debts carried in from earlier invoices (amounts due below the payment providers' minimum\ncharge, never collected on their own) less the one this invoice carried to a later\ninvoice, in minor units. Included in `amount_due`:\n`amount_due = total + carried_balance - applied_credits - paid`."
           },
           "child_invoice_id": {
             "oneOf": [
@@ -20903,7 +21229,8 @@
           "PARTIALLY_PAID",
           "PAID",
           "ERRORED",
-          "PROCESSING"
+          "PROCESSING",
+          "CARRIED"
         ]
       },
       "InvoiceStatus": {
@@ -27370,6 +27697,25 @@
             "items": {
               "$ref": "#/components/schemas/MetricUsage"
             }
+          }
+        }
+      },
+      "VoidEventRequest": {
+        "type": "object",
+        "properties": {
+          "customer_alias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "External customer alias of the event. Set this or `customer_id`."
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Meteroid customer ID of the event. Set this or `customer_alias`."
           }
         }
       },
