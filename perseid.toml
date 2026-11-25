@@ -43,3 +43,7 @@ first_page = 0
 [[pagination]]
 offset = "offset"
 total = "total_count"
+
+# The spec and docs data of api/ in the docs site, once every SDK is released.
+[targets.docs]
+repo = "meteroid-oss/docs-rewrite"

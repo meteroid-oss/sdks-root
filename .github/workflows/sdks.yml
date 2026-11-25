@@ -6,6 +6,8 @@ on:
     branches: ["main"]
     paths: ["openapi.json","perseid.toml",".github/workflows/sdks.yml"]
   workflow_dispatch:
+  repository_dispatch:
+    types: [perseid-released]
 
 permissions:
   contents: read
@@ -19,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - if: hashFiles('openapi.json') != ''
-        uses: meteroid-oss/perseid@v0.13
+        uses: meteroid-oss/perseid@v0.14
         with:
           token: ${{ secrets.SDK_GITHUB_TOKEN }}
           app-id: ${{ vars.SDK_APP_ID }}
