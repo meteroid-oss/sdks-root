@@ -8,6 +8,11 @@ repo = "meteroid-oss/meteroid-{lang}"
 # Off until the v2 SDKs have shipped once: their pull requests are reviewed before release.
 auto_merge = false
 webhooks = true
+# v2 replays a POST retried under the same `Idempotency-Key`.
+idempotency_keys = true
+# RFC 6749/7662/7009 endpoints for OAuth apps: form bodies, client auth and RFC errors, which
+# OAuth libraries speak, not API-key SDKs.
+exclude = ["token_v2", "introspect_v2", "revoke_v2"]
 
 [metadata]
 description = "Meteroid API client"
@@ -34,13 +39,6 @@ package = "com.meteroid"
 [csharp]
 package = "Meteroid"
 
-# `page`/`per_page` lists, 0-indexed, answering `pagination_meta`.
-[[pagination]]
-page = "page"
-total_pages = "pagination_meta.total_pages"
-first_page = 0
-
-# `offset`/`limit` lists (batch job failures), answering `total_count`.
-[[pagination]]
-offset = "offset"
-total = "total_count"
+# Each SDK is served at the API version it was generated from.
+[headers]
+Meteroid-Version = "{info.version}"
