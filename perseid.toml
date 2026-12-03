@@ -5,7 +5,8 @@ name = "Meteroid"
 base_url = "https://api.meteroid.com"
 sdks = ["rust", "typescript", "python", "go", "java", "csharp"]
 repo = "meteroid-oss/meteroid-{lang}"
-auto_merge = true
+# Off until the v2 SDKs have shipped once: their pull requests are reviewed before release.
+auto_merge = false
 webhooks = true
 
 [metadata]
