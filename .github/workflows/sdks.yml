@@ -24,4 +24,4 @@ jobs:
           token: ${{ secrets.SDK_GITHUB_TOKEN }}
           app-id: ${{ vars.SDK_APP_ID }}
           app-private-key: ${{ secrets.SDK_APP_PRIVATE_KEY }}
-          auto-merge: true
+          auto-merge: false
