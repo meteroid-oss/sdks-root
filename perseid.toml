@@ -12,7 +12,7 @@ webhooks = true
 idempotency_keys = true
 # RFC 6749/7662/7009 endpoints for OAuth apps: form bodies, client auth and RFC errors, which
 # OAuth libraries speak, not API-key SDKs.
-exclude = ["token_v2", "introspect_v2", "revoke_v2"]
+exclude = ["create_oauth_token", "introspect_oauth_token", "revoke_oauth_token"]
 
 [metadata]
 description = "Meteroid API client"

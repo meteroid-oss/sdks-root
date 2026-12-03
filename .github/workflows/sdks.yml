@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - if: hashFiles('openapi.json') != ''
-        uses: meteroid-oss/perseid@v0.15
+        uses: meteroid-oss/perseid@v0.14
         with:
           token: ${{ secrets.SDK_GITHUB_TOKEN }}
           app-id: ${{ vars.SDK_APP_ID }}
