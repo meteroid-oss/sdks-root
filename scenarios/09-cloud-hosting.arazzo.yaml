@@ -1,0 +1,1036 @@
+arazzo: 1.0.1
+info:
+  title: Cloud hosting (per member, included usage, usage levels)
+  version: 0.1.0
+  description: >
+    A frontend cloud's Pro plan: a price per team member, bandwidth with 1,000 GB included and a
+    per-GB overage, build minutes priced on graduated tiers, and serverless function invocations
+    sold in usage levels the team moves up and down. Usage is ingested during the period and the
+    upcoming invoice prices it so far. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: cloud-catalog
+    summary: The Pro plan, from metrics to a published version read back.
+    description: >
+      The meters (bandwidth summed in GB, build minutes summed, function invocations summed), the
+      products in a family, the members quantity, and the Pro plan: $20 per member, 1,000 GB of
+      bandwidth included then $0.15/GB, build minutes free up to 6,000 then $0.01 then $0.005 from
+      20,000, and invocations in three levels (1M free, 10M for $150, 50M for $600).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: bandwidth-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "cloud-bandwidth-{$inputs.run}"
+            name: Fast data transfer
+            event_code: "cloud_bandwidth_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: gb
+            unit_singular: GB
+            unit_plural: GB
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/aggregation == "sum"
+      - stepId: builds-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "cloud-builds-{$inputs.run}"
+            name: Build minutes
+            event_code: "cloud_build_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: minutes
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: functions-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "cloud-functions-{$inputs.run}"
+            name: Function invocations
+            event_code: "cloud_functions_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: invocations
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: family
+        operationId: create_product_family
+        requestBody: { payload: { code: "cloud-{$inputs.run}", name: "Cloud platform" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-members-{$inputs.run}", name: Team members, family: "cloud-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/family/code != "default"
+      - stepId: bandwidth-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-bandwidth-{$inputs.run}", name: Fast data transfer, family: "cloud-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: builds-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-builds-{$inputs.run}", name: Build minutes, family: "cloud-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Subscriptions name a usage-levels charge by its product code in `levels`, a map key: the
+      # product has a fixed code, created once per tenant and reused.
+      - stepId: functions-product
+        operationId: create_product
+        requestBody: { payload: { code: cloud_functions, name: Serverless functions } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-pro-{$inputs.run}"
+            name: Pro
+            family: "cloud-{$inputs.run}"
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+                - product: "cloud-bandwidth-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-bandwidth-{$inputs.run}" }
+                  included: "1000"
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.15" } }]
+                - product: "cloud-builds-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-builds-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: graduated
+                        tiers:
+                          - { first_unit: "0", unit_price: "0" }
+                          - { first_unit: "6000", unit_price: "0.01" }
+                          - { first_unit: "20000", unit_price: "0.005" }
+                - product: cloud_functions
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "cloud-functions-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "1000000", price: "0", overage_unit_price: "0.00002" }
+                          - { included: "10000000", price: "150", overage_unit_price: "0.000015" }
+                          - { included: "50000000", price: "600", overage_unit_price: "0.00001" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "draft"
+          - condition: $response.body#/version/charges/length == 4
+          # Bandwidth: metered with an allowance, billed in arrears; levels: billed in advance.
+          - condition: $response.body#/version/charges/1/preset == "usage"
+          - condition: $response.body#/version/charges/1/included == "1000"
+          - condition: $response.body#/version/charges/1/timing/billing == "arrears"
+          - condition: $response.body#/version/charges/3/preset == "usage_levels"
+          - condition: $response.body#/version/charges/3/timing/billing == "advance"
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/status == "active"
+      - stepId: read-plan
+        operationId: get_plan
+        parameters: [{ name: id_or_code, in: path, value: "cloud-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/number == 1
+          - condition: $response.body#/family/code != "default"
+          - condition: $response.body#/version/charges/2/prices/0/model/type == "graduated"
+          - condition: $response.body#/version/charges/2/prices/0/model/tiers/length == 3
+          - condition: $response.body#/version/charges/3/prices/0/model/levels/length == 3
+          - condition: $response.body#/version/charges/3/prices/0/model/levels/1/price == "150"
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: cloud-pro-signup
+    summary: A team signs up to Pro with three members on the 10M invocations level.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: bandwidth-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-su-bw-{$inputs.run}", name: Fast data transfer, event_code: "cloud_su_bw_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: functions-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-su-fn-{$inputs.run}", name: Function invocations, event_code: "cloud_su_fn_{$inputs.run}", aggregation: sum, aggregation_key: invocations }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-su-members-{$inputs.run}", name: Team members } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: bandwidth-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-su-bw-{$inputs.run}", name: Fast data transfer } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: functions-product
+        operationId: create_product
+        requestBody: { payload: { code: cloud_functions, name: Serverless functions } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-su-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-su-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+                - product: "cloud-su-bw-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-su-bw-{$inputs.run}" }
+                  included: "1000"
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.15" } }]
+                - product: cloud_functions
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "cloud-su-fn-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "1000000", price: "0", overage_unit_price: "0.00002" }
+                          - { included: "10000000", price: "150", overage_unit_price: "0.000015" }
+                          - { included: "50000000", price: "600", overage_unit_price: "0.00001" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-su-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "cloud-su-{$inputs.run}", name: Pixel Studio, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 3 members × $20 = $60, plus the 10M level's $150 fee, both billed in advance: MRR 21000.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-su-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-su-{$inputs.run}"
+            plan: "cloud-su-pro-{$inputs.run}"
+            external_id: "cloud-su-{$inputs.run}"
+            quantities: { cloud_members: "3" }
+            levels: { cloud_functions: "10000000" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/quantities/cloud_members/held == "3"
+          - condition: $response.body#/levels/cloud_functions == "10000000"
+          - condition: $response.body#/mrr/amount == 21000
+        outputs:
+          id: $response.body#/id
+      # The first invoice bills the period in advance: 6000 + 15000 = 21000. Usage comes later.
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/status == "finalized"
+          - condition: $response.body#/data/0/subtotal == 21000
+          - condition: $response.body#/data/0/total == 21000
+        outputs:
+          invoice: $response.body#/data/0/id
+      - stepId: invoice-lines
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.first-invoice.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/amount_due == 21000
+      # The team re-signs the same subscription request (a retried request): answered the same.
+      - stepId: subscribe-retried
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-su-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-su-{$inputs.run}"
+            plan: "cloud-su-pro-{$inputs.run}"
+            external_id: "cloud-su-{$inputs.run}"
+            quantities: { cloud_members: "3" }
+            levels: { cloud_functions: "10000000" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/mrr/amount == 21000
+      - stepId: subscriptions-of-customer
+        operationId: list_subscriptions
+        parameters: [{ name: customer, in: query, value: "cloud-su-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: cloud-usage-overage
+    summary: Usage ingested during the period; the upcoming invoice prices the overage so far.
+    description: >
+      Bandwidth past its allowance, build minutes across all three graduated tiers, and function
+      invocations past the lowest level's allowance, ingested in the current period. The upcoming
+      invoice bills next month's members in advance and this month's usage in arrears.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: bandwidth-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-ov-bw-{$inputs.run}", name: Fast data transfer, event_code: "cloud_ov_bw_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: builds-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-ov-builds-{$inputs.run}", name: Build minutes, event_code: "cloud_ov_build_{$inputs.run}", aggregation: sum, aggregation_key: minutes }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: functions-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-ov-fn-{$inputs.run}", name: Function invocations, event_code: "cloud_ov_fn_{$inputs.run}", aggregation: sum, aggregation_key: invocations }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-ov-members-{$inputs.run}", name: Team members } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: bandwidth-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-ov-bw-{$inputs.run}", name: Fast data transfer } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: builds-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-ov-builds-{$inputs.run}", name: Build minutes } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: functions-product
+        operationId: create_product
+        requestBody: { payload: { code: cloud_functions, name: Serverless functions } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-ov-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-ov-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+                - product: "cloud-ov-bw-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-ov-bw-{$inputs.run}" }
+                  included: "1000"
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.15" } }]
+                - product: "cloud-ov-builds-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-ov-builds-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: graduated
+                        tiers:
+                          - { first_unit: "0", unit_price: "0" }
+                          - { first_unit: "6000", unit_price: "0.01" }
+                          - { first_unit: "20000", unit_price: "0.005" }
+                - product: cloud_functions
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "cloud-ov-fn-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "1000000", price: "0", overage_unit_price: "0.00002" }
+                          - { included: "10000000", price: "150", overage_unit_price: "0.000015" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-ov-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "cloud-ov-{$inputs.run}", name: Launch Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-ov-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-ov-{$inputs.run}"
+            plan: "cloud-ov-pro-{$inputs.run}"
+            external_id: "cloud-ov-{$inputs.run}"
+            quantities: { cloud_members: "3" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 6000
+          # On its free level the charge is not under `levels` (it reads as an allowance): C11.
+
+      # Nothing used yet: the upcoming invoice is next month's members only, 3 × 20 = 60.
+      - stepId: upcoming-before-usage
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-ov-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/invoiced == true
+          - condition: $response.body#/subtotal == 6000
+          - condition: $response.body#/total == 6000
+
+      # Deployments report usage as it happens (timestamps default to now: the current period).
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "cloud-ov-bw-1-{$inputs.run}", code: "cloud_ov_bw_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { gb: 500, project: web } }
+              - { event_id: "cloud-ov-bw-2-{$inputs.run}", code: "cloud_ov_bw_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { gb: 400, project: docs } }
+              - { event_id: "cloud-ov-bw-3-{$inputs.run}", code: "cloud_ov_bw_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { gb: 350, project: web } }
+              - { event_id: "cloud-ov-build-1-{$inputs.run}", code: "cloud_ov_build_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { minutes: 8000 } }
+              - { event_id: "cloud-ov-build-2-{$inputs.run}", code: "cloud_ov_build_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { minutes: 17000 } }
+              - { event_id: "cloud-ov-fn-1-{$inputs.run}", code: "cloud_ov_fn_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { invocations: 1200000 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 6
+          - condition: $response.body#/rejected/length == 0
+      # A deploy hook retried: the same event_id is counted once.
+      - stepId: ingest-retried
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "cloud-ov-bw-3-{$inputs.run}", code: "cloud_ov_bw_{$inputs.run}", customer: "cloud-ov-{$inputs.run}", properties: { gb: 350, project: web } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+
+      # 500 + 400 + 350 = 1250 GB.
+      - stepId: bandwidth-usage
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-ov-{$inputs.run}" }
+          - { name: metric, in: query, value: "cloud-ov-bw-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/length == 1
+          - condition: $response.body#/metrics/0/quantity == "1250"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # 8000 + 17000 = 25000 minutes.
+      - stepId: builds-usage
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-ov-{$inputs.run}" }
+          - { name: metric, in: query, value: "cloud-ov-builds-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "25000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+
+      # Next month's members in advance: 3 × 20 = 6000.
+      # Bandwidth: (1250 − 1000) × 0.15 = 37.50 → 3750.
+      # Builds, graduated: 6000 × 0 + (20000 − 6000) × 0.01 + (25000 − 20000) × 0.005
+      #   = 0 + 140 + 25 = 165 → 16500.
+      # Invocations on the 1M level: (1,200,000 − 1,000,000) × 0.00002 = 4 → 400; next level fee 0.
+      # 6000 + 3750 + 16500 + 400 = 26650.
+      - stepId: upcoming-invoice
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-ov-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/currency == "USD"
+          - condition: $response.body#/subtotal == 26650
+          - condition: $response.body#/total == 26650
+          - condition: $response.body#/amount_due == 26650
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: cloud-usage-levels
+    summary: Invocations moved up a level at once, then down at the period's end, then kept.
+    description: >
+      The team outgrows the 1M level: the move up to 10M is previewed (its fee billed for the
+      period now) and applied. The move back down is previewed and scheduled for the period's end,
+      the upcoming invoice shows it, and the team withdraws it.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: functions-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-lv-fn-{$inputs.run}", name: Function invocations, event_code: "cloud_lv_fn_{$inputs.run}", aggregation: sum, aggregation_key: invocations }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-lv-members-{$inputs.run}", name: Team members } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: functions-product
+        operationId: create_product
+        requestBody: { payload: { code: cloud_functions, name: Serverless functions } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-lv-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-lv-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+                - product: cloud_functions
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "cloud-lv-fn-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "1000000", price: "0", overage_unit_price: "0.00002" }
+                          - { included: "10000000", price: "150", overage_unit_price: "0.000015" }
+                          - { included: "50000000", price: "600", overage_unit_price: "0.00001" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-lv-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "cloud-lv-{$inputs.run}", name: Edge Commerce, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Two members on the lowest level: 2 × 20 + 0 = 4000.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-lv-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-lv-{$inputs.run}"
+            plan: "cloud-lv-pro-{$inputs.run}"
+            external_id: "cloud-lv-{$inputs.run}"
+            quantities: { cloud_members: "2" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          # On its free level the charge is not under `levels` (it reads as an allowance): C11.
+          - condition: $response.body#/mrr/amount == 4000
+        outputs:
+          id: $response.body#/id
+
+      # Up: immediate. The subscription started today, so the rest of the period is all of it:
+      # the 10M level's fee for the period, 150 → 15000. MRR after: 4000 + 15000 = 19000.
+      # The renewal under it: 2 × 20 + 150 = 19000.
+      - stepId: preview-up
+        operationId: preview_level_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }
+          - { name: product, in: path, value: cloud_functions }
+        requestBody: { payload: { included: "10000000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/when == "immediate"
+          - condition: $response.body#/incomplete == false
+          - condition: $response.body#/documents/length == 2
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 15000
+          - condition: $response.body#/documents/1/type == "next_invoice"
+          - condition: $response.body#/documents/1/total == 19000
+          - condition: $response.body#/subscription_after/levels/cloud_functions == "10000000"
+          - condition: $response.body#/subscription_after/mrr/amount == 19000
+      - stepId: level-up
+        operationId: change_level
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }
+          - { name: product, in: path, value: cloud_functions }
+          - { name: Idempotency-Key, in: header, value: "cloud-lv-up-{$inputs.run}" }
+        requestBody: { payload: { included: "10000000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/levels/cloud_functions == "10000000"
+          - condition: $response.body#/subscription/mrr/amount == 19000
+      # The opening invoice (4000) and the level's (15000).
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 4000
+          - condition: $response.body#/data/1/total == 15000
+
+      # Down: never immediate (the fee was paid in advance), at the period's end. The renewal
+      # then bills the 1M level: 2 × 20 + 0 = 4000.
+      - stepId: down-now-refused
+        operationId: preview_level_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }
+          - { name: product, in: path, value: cloud_functions }
+        requestBody: { payload: { included: "1000000", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 422
+          - condition: $response.body#/code == "when_refused"
+      - stepId: preview-down
+        operationId: preview_level_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }
+          - { name: product, in: path, value: cloud_functions }
+        requestBody: { payload: { included: "1000000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "downgrade"
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 1
+          - condition: $response.body#/documents/0/type == "next_invoice"
+          - condition: $response.body#/documents/0/total == 4000
+          - condition: $response.body#/subscription_after/mrr/amount == 4000
+      - stepId: level-down
+        operationId: change_level
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }
+          - { name: product, in: path, value: cloud_functions }
+          - { name: Idempotency-Key, in: header, value: "cloud-lv-down-{$inputs.run}" }
+        requestBody: { payload: { included: "1000000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/invoices/length == 0
+          # In force until the period's end.
+          - condition: $response.body#/subscription/levels/cloud_functions == "10000000"
+        outputs:
+          scheduled: $response.body#/scheduled_change
+      - stepId: upcoming-with-downgrade
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/change == "amendment"
+          - condition: $response.body#/total == 4000
+      - stepId: schedule
+        operationId: get_subscription_schedule
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/changes/length == 1
+          - condition: $response.body#/changes/0/type == "amendment"
+      # Usage grew after all: the team keeps the 10M level.
+      - stepId: keep-level
+        operationId: revoke_scheduled_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.level-down.outputs.scheduled }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/schedule/length == 0
+          - condition: $response.body#/levels/cloud_functions == "10000000"
+      # The renewal at 10M again: 2 × 20 + 150 = 19000.
+      - stepId: upcoming-kept
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 19000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: cloud-team-members
+    summary: Members invited mid-period are billed at once; a member removed leaves at period end.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-tm-members-{$inputs.run}", name: Team members } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-tm-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-tm-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-tm-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "cloud-tm-{$inputs.run}", name: Northwind Agency, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-tm-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-tm-{$inputs.run}"
+            plan: "cloud-tm-pro-{$inputs.run}"
+            external_id: "cloud-tm-{$inputs.run}"
+            quantities: { cloud_members: "3" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 6000
+      # Two members invited on the period's first day: 2 × 20 = 40 for the whole period.
+      - stepId: preview-invite
+        operationId: preview_quantity_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-tm-{$inputs.run}" }
+          - { name: quantity, in: path, value: cloud_members }
+        requestBody: { payload: { delta: "+2" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/when == "immediate"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 4000
+          - condition: $response.body#/subscription_after/quantities/cloud_members/held == "5"
+          - condition: $response.body#/subscription_after/mrr/amount == 10000
+      - stepId: invite
+        operationId: change_quantity
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-tm-{$inputs.run}" }
+          - { name: quantity, in: path, value: cloud_members }
+          - { name: Idempotency-Key, in: header, value: "cloud-tm-invite-{$inputs.run}" }
+        requestBody: { payload: { delta: "+2" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/quantities/cloud_members/held == "5"
+        outputs:
+          invoice: $response.body#/invoices/0/id
+      - stepId: invite-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.invite.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 4000
+          - condition: $response.body#/lines/length == 1
+      # One member leaves: the team set to 4, effective at the period's end; nothing refunded.
+      - stepId: preview-remove
+        operationId: preview_quantity_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-tm-{$inputs.run}" }
+          - { name: quantity, in: path, value: cloud_members }
+        requestBody: { payload: { set: "4" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "downgrade"
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/subscription_after/mrr/amount == 8000
+      - stepId: remove
+        operationId: change_quantity
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-tm-{$inputs.run}" }
+          - { name: quantity, in: path, value: cloud_members }
+          - { name: Idempotency-Key, in: header, value: "cloud-tm-remove-{$inputs.run}" }
+        requestBody: { payload: { set: "4" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_notes/length == 0
+          - condition: $response.body#/subscription/quantities/cloud_members/held == "5"
+          - condition: $response.body#/subscription/quantities/cloud_members/pending/0/value == "4"
+      # The renewal bills the 4 members left: 4 × 20 = 8000.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-tm-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 8000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: cloud-cancel-at-period-end
+    summary: A team cancels at the period's end, the final invoice settles its usage, then it stays.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: bandwidth-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-cx-bw-{$inputs.run}", name: Fast data transfer, event_code: "cloud_cx_bw_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-cx-members-{$inputs.run}", name: Team members } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: bandwidth-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-cx-bw-{$inputs.run}", name: Fast data transfer } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-cx-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-cx-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+                - product: "cloud-cx-bw-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-cx-bw-{$inputs.run}" }
+                  included: "1000"
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.15" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-cx-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "cloud-cx-{$inputs.run}", name: Folio Blog, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-cx-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-cx-{$inputs.run}"
+            plan: "cloud-cx-pro-{$inputs.run}"
+            external_id: "cloud-cx-{$inputs.run}"
+            quantities: { cloud_members: "2" }
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "cloud-cx-bw-1-{$inputs.run}", code: "cloud_cx_bw_{$inputs.run}", customer: "cloud-cx-{$inputs.run}", properties: { gb: 1100 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-cx-{$inputs.run}" }
+          - { name: metric, in: query, value: "cloud-cx-bw-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "1100"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # Ending at the period's end: the members were paid for in advance, so nothing is given
+      # back; the final invoice bills the period's bandwidth: (1100 − 1000) × 0.15 = 15 → 1500.
+      - stepId: preview-cancel
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-cx-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 1
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 1500
+          - condition: $response.body#/subscription_after/status == "cancelled"
+      - stepId: cancel
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-cx-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cloud-cx-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: period_end }, reason: Moving to the Hobby tier } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/subscription/status == "active"
+          - condition: $response.body#/subscription/cancellation/reason == "Moving to the Hobby tier"
+      # The next invoice is now the final one: no members renewed, only the usage, 1500.
+      - stepId: upcoming-final
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-cx-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/change == "ends"
+          - condition: $response.body#/total == 1500
+      # The team stays after all: the cancellation is revoked; the renewal bills 2 × 20 + 15.
+      - stepId: revoke
+        operationId: revoke_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-cx-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+      - stepId: upcoming-renewal
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cloud-cx-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 5500
+
+  # ---------------------------------------------------------------------------------------------
+  # Spend limits are an Enterprise feature: this tenant answers 403 feature_not_available.
+  - workflowId: cloud-spend-limit-licensed
+    summary: A team caps its usage spend; the limit measures the period's usage charges.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: bandwidth-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "cloud-sl-bw-{$inputs.run}", name: Fast data transfer, event_code: "cloud_sl_bw_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-sl-members-{$inputs.run}", name: Team members } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: bandwidth-product
+        operationId: create_product
+        requestBody: { payload: { code: "cloud-sl-bw-{$inputs.run}", name: Fast data transfer } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: members-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: cloud_members, name: Members, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cloud-sl-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "cloud-sl-members-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: cloud_members, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "20" } }]
+                - product: "cloud-sl-bw-{$inputs.run}"
+                  quantity: { type: metered, metric: "cloud-sl-bw-{$inputs.run}" }
+                  included: "1000"
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.15" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cloud-sl-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "cloud-sl-{$inputs.run}", name: Spendwise, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cloud-sl-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cloud-sl-{$inputs.run}"
+            plan: "cloud-sl-pro-{$inputs.run}"
+            external_id: "cloud-sl-{$inputs.run}"
+            quantities: { cloud_members: "1" }
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $100 on usage; alerts at 50% and 80%.
+      - stepId: spend-limit
+        operationId: create_spend_limit
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-sl-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cloud-sl-limit-{$inputs.run}" }
+        requestBody:
+          payload: { currency: USD, amount: 10000, threshold_percents: ["50", "80"], action: notify }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/amount == 10000
+          - condition: $response.body#/threshold_percents/length == 2
+          - condition: $response.body#/archived == false
+        outputs:
+          id: $response.body#/id
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "cloud-sl-bw-1-{$inputs.run}", code: "cloud_sl_bw_{$inputs.run}", customer: "cloud-sl-{$inputs.run}", properties: { gb: 1400 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # Usage charges of the period: (1400 − 1000) × 0.15 = 60 → 6000, 60% of 10000: past the
+      # 50% alert, short of the limit.
+      - stepId: spend
+        operationId: get_spend_limit
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cloud-sl-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.spend-limit.outputs.id }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/spend == 6000
+          - condition: $response.body#/status == "warning"
+        onFailure:
+          - { name: wait-for-measure, type: retry, retryAfter: 2, retryLimit: 20 }

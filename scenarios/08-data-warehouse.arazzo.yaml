@@ -1,0 +1,1107 @@
+arazzo: 1.0.1
+info:
+  title: Data warehouse billing
+  version: 0.1.0
+  description: >
+    A cloud data warehouse sold in compute credits, as the large warehouses sell theirs: a
+    warehouse burns credits per hour by its size (XS 1, S 2, M 4, L 8), a credit costs $3 on
+    demand, and a capacity contract prepays a year of credits at $2.50, drawn down by usage and
+    billed at the on-demand rate once used up. Amounts are in cents; credit amounts are in
+    hundredths of a credit (the unit's precision is 2).
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, today, tomorrow, months_ago_2]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        today: { type: string, format: date }
+        tomorrow: { type: string, format: date, description: "The end of today's window (exclusive)." }
+        months_ago_2: { type: string, format: date, description: The first day of the month two months ago. }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: dwh-on-demand
+    summary: On-demand compute, metered per warehouse size in credits and billed at $3 a credit.
+    description: >
+      The catalog every flow of this file builds: the compute credit (a tenant-wide unit, fixed
+      code), the feature counted from it (usage past zero is billed, never refused), a metric of
+      warehouse hours and an on-demand plan pricing them in credits by warehouse size. A customer
+      on it since two months ago is invoiced each month's usage in arrears.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # The unit's sales are booked under a product; both are the tenant's, named by fixed codes
+      # (a credit unit code cannot carry the run suffix), created once and reused by later runs.
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: dwh-compute-credits, name: Compute credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload:
+            code: DWH_CREDIT
+            name: Compute credit
+            plural_name: Compute credits
+            symbol: cr
+            precision: 2
+            product: dwh-compute-credits
+            prices: { USD: "3" }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: DWH_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/precision == 2
+          - condition: $response.body#/prices/USD == "3"
+          - condition: $response.body#/product/code == "dwh-compute-credits"
+      # Compute never stops at zero: credits past it are invoiced (the rule of every plan pricing
+      # in DWH_CREDIT).
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: dwh_compute
+            name: Compute
+            unit: credits
+            type:
+              type: limit
+              counted_by: credits
+              credit_unit: DWH_CREDIT
+              policy: { resets: { type: never }, at_limit: allow_and_bill }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "dwh-od-hours-{$inputs.run}"
+            name: Warehouse hours
+            event_code: "dwh_od_query_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: hours
+            unit_singular: hour
+            unit_plural: hours
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-od-compute-{$inputs.run}", name: Compute } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Credits per warehouse hour by size, each credit billed at $3.
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-on-demand-{$inputs.run}"
+            name: On demand
+            draft:
+              currency: USD
+              charges:
+                - product: "dwh-od-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-od-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1", label: X-Small }
+                          - { key: [s], unit_price: "2", label: Small }
+                          - { key: [m], unit_price: "4", label: Medium }
+                          - { key: [l], unit_price: "8", label: Large }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-on-demand-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/credit_rules/length == 1
+          - condition: $response.body#/version/credit_rules/0/credit_unit == "DWH_CREDIT"
+          - condition: $response.body#/version/credit_rules/0/at_zero == "allow_and_bill"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dwh-od-{$inputs.run}", name: On Demand Analytics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The first month's queries, sent late: backfilled, before the subscription that bills them.
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            allow_backfilling: true
+            events:
+              - { event_id: "dwh-od1-{$inputs.run}", code: "dwh_od_query_{$inputs.run}", customer: "dwh-od-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-od2-{$inputs.run}", code: "dwh_od_query_{$inputs.run}", customer: "dwh-od-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-od3-{$inputs.run}", code: "dwh_od_query_{$inputs.run}", customer: "dwh-od-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 3
+      # 10 + 5 + 2.5 = 17.5 warehouse hours.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-od-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-od-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "17.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-od-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-od-{$inputs.run}"
+            plan: "dwh-on-demand-{$inputs.run}"
+            external_id: "dwh-od-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/mrr/amount == 0
+        outputs:
+          id: $response.body#/id
+      # Usage is billed in arrears: the first month's on the invoice closing it, the second
+      # month's (none) on the next. 10 × 1 + 5 × 4 + 2.5 × 8 = 50 credits × $3 = $150.
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/status == "finalized"
+          - condition: $response.body#/data/0/total == 15000
+          - condition: $response.body#/data/0/amount_due == 15000
+          - condition: $response.body#/data/1/total == 0
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          first: $response.body#/data/0/id
+      # The line says what it consumed in credits: 5000 hundredths, none covered by prepaid credit.
+      - stepId: first-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.invoices.outputs.first }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/amount == 15000
+          - condition: $response.body#/lines/0/credits/credit_unit/code == "DWH_CREDIT"
+          - condition: $response.body#/lines/0/credits/rate == "3"
+          - condition: $response.body#/lines/0/credits/consumed == 5000
+          - condition: $response.body#/lines/0/credits/covered == 0
+      # No prepaid credit, and none needed: on demand is never refused.
+      - stepId: check
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-od-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/denies_at_zero == false
+          - condition: $response.body#/balance == 0
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: dwh-capacity-drawdown
+    summary: An annual capacity contract prepays 1,000 credits at $2.50; usage draws them down.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: dwh-compute-credits, name: Compute credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload: { code: DWH_CREDIT, name: Compute credit, plural_name: Compute credits, symbol: cr, precision: 2, product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: DWH_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: dwh_compute
+            name: Compute
+            unit: credits
+            type: { type: limit, counted_by: credits, credit_unit: DWH_CREDIT, policy: { resets: { type: never }, at_limit: allow_and_bill } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "dwh-cap-hours-{$inputs.run}", name: Warehouse hours, event_code: "dwh_cap_query_{$inputs.run}", aggregation: sum, aggregation_key: hours }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: compute-product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-cap-compute-{$inputs.run}", name: Compute } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: capacity-product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-cap-capacity-{$inputs.run}", name: Capacity } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $2,500 a year buys 1,000 credits for that year; compute past them is billed at $3.
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-capacity-{$inputs.run}"
+            name: Capacity
+            draft:
+              currency: USD
+              options: [{ alias: annual, name: Annual contract }]
+              charges:
+                - product: "dwh-cap-capacity-{$inputs.run}"
+                  preset: credit_pack
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: annual
+                      model: { type: flat, price: "2500" }
+                      grant: { amount_decimal: "1000", credit_unit: DWH_CREDIT, expires_after: { unit: billing_period } }
+                - product: "dwh-cap-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-cap-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1" }
+                          - { key: [s], unit_price: "2" }
+                          - { key: [m], unit_price: "4" }
+                          - { key: [l], unit_price: "8" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-capacity-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/credit_rules/0/at_zero == "allow_and_bill"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dwh-cap-{$inputs.run}", name: Capacity Analytics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dwh-cap1-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-cap2-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-cap3-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-cap-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "17.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # MRR spreads the annual fee: 250000 / 12 = 20833.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-cap-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-cap-{$inputs.run}"
+            plan: "dwh-capacity-{$inputs.run}"
+            option: annual
+            external_id: "dwh-cap-{$inputs.run}"
+            invoicing: { charge_automatically: false, net_terms: 30, purchase_order: "PO-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/plan/option == "annual"
+          - condition: $response.body#/mrr/amount == 20833
+        outputs:
+          id: $response.body#/id
+      # The contract is invoiced up front for the year.
+      - stepId: contract-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 250000
+          - condition: $response.body#/data/0/amount_due == 250000
+        outputs:
+          invoice: $response.body#/data/0/id
+      # The credits are granted once the contract is paid.
+      - stepId: pay-contract
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.contract-invoice.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "dwh-cap-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+      # 1000 credits = 100000 hundredths; 50 credits used: 95000 left.
+      - stepId: wallet
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }
+          - { name: wallet, in: path, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_unit/code == "DWH_CREDIT"
+          - condition: $response.body#/credit_unit_precision == 2
+          - condition: $response.body#/credit_on_account == 100000
+          - condition: $response.body#/subscription_credit/0/credit_on_account == 100000
+          - condition: $response.body#/unbilled_usage == 5000
+          - condition: $response.body#/balance == 95000
+        onFailure:
+          - { name: wait-for-grant, type: retry, retryAfter: 2, retryLimit: 15 }
+      # The grant records its cost: $2,500 for 1,000 credits, $2.50 a credit.
+      - stepId: grant
+        operationId: list_credit_grants
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/amount == 100000
+          - condition: $response.body#/data/0/cost/amount == 250000
+          - condition: $response.body#/data/0/cost_basis == "2.5"
+      - stepId: ledger
+        operationId: list_credit_ledger
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "credit"
+          - condition: $response.body#/data/0/amount == 100000
+          - condition: $response.body#/data/0/balance_after == 100000
+      # The month's compute is covered by the contract: nothing to pay.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 0
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/credits/consumed == 5000
+          - condition: $response.body#/lines/0/credits/covered == 5000
+          - condition: $response.body#/lines/0/amount == 0
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: dwh-capacity-overage
+    summary: Compute past the contract's credits is billed at the on-demand rate, never refused.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: dwh-compute-credits, name: Compute credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload: { code: DWH_CREDIT, name: Compute credit, plural_name: Compute credits, symbol: cr, precision: 2, product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: DWH_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: dwh_compute
+            name: Compute
+            unit: credits
+            type: { type: limit, counted_by: credits, credit_unit: DWH_CREDIT, policy: { resets: { type: never }, at_limit: allow_and_bill } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "dwh-over-hours-{$inputs.run}", name: Warehouse hours, event_code: "dwh_over_query_{$inputs.run}", aggregation: sum, aggregation_key: hours }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: compute-product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-over-compute-{$inputs.run}", name: Compute } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: capacity-product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-over-capacity-{$inputs.run}", name: Capacity } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-over-capacity-{$inputs.run}"
+            name: Capacity
+            draft:
+              currency: USD
+              options: [{ alias: annual, name: Annual contract }]
+              charges:
+                - product: "dwh-over-capacity-{$inputs.run}"
+                  preset: credit_pack
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: annual
+                      model: { type: flat, price: "2500" }
+                      grant: { amount_decimal: "1000", credit_unit: DWH_CREDIT, expires_after: { unit: billing_period } }
+                - product: "dwh-over-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-over-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1" }
+                          - { key: [s], unit_price: "2" }
+                          - { key: [m], unit_price: "4" }
+                          - { key: [l], unit_price: "8" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-over-capacity-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dwh-over-{$inputs.run}", name: Overage Analytics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A month-end backfill on a Large warehouse: 125 h × 8 = 1000 credits, plus the usual 50.
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dwh-ov1-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: backfill, size: l, hours: 125 } }
+              - { event_id: "dwh-ov2-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-ov3-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-ov4-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # 125 + 10 + 5 + 2.5 = 142.5 hours.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-over-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-over-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "142.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-over-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-over-{$inputs.run}"
+            plan: "dwh-over-capacity-{$inputs.run}"
+            external_id: "dwh-over-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: contract-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/0/total == 250000
+        outputs:
+          invoice: $response.body#/data/0/id
+      - stepId: pay-contract
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.contract-invoice.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "dwh-over-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # 1050 credits used of 1000: exhausted, yet allowed (billed past zero).
+      - stepId: check
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-over-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/exhausted == true
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/denies_at_zero == false
+          - condition: $response.body#/balance == 0
+        onFailure:
+          - { name: wait-for-grant, type: retry, retryAfter: 2, retryLimit: 15 }
+      # 1000 credits covered by the contract, 50 billed at the on-demand $3: $150.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "dwh-over-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/credits/consumed == 105000
+          - condition: $response.body#/lines/0/credits/covered == 100000
+          - condition: $response.body#/lines/0/amount == 15000
+          - condition: $response.body#/total == 15000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: dwh-prepaid-credits-at-contract-price
+    summary: An on-demand customer pre-buys 200 credits at its negotiated $2.50 and uses them.
+    description: >
+      The account's agreed price per credit is set on its credit wallet; a top-up of credits
+      sells at that price on an invoice and grants them once paid. On-demand compute then draws
+      the prepaid credits before anything is billed.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: dwh-compute-credits, name: Compute credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload: { code: DWH_CREDIT, name: Compute credit, plural_name: Compute credits, symbol: cr, precision: 2, product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: DWH_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: dwh_compute
+            name: Compute
+            unit: credits
+            type: { type: limit, counted_by: credits, credit_unit: DWH_CREDIT, policy: { resets: { type: never }, at_limit: allow_and_bill } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "dwh-pre-hours-{$inputs.run}", name: Warehouse hours, event_code: "dwh_pre_query_{$inputs.run}", aggregation: sum, aggregation_key: hours }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-pre-compute-{$inputs.run}", name: Compute } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-pre-on-demand-{$inputs.run}"
+            name: On demand
+            draft:
+              currency: USD
+              charges:
+                - product: "dwh-pre-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-pre-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1" }
+                          - { key: [s], unit_price: "2" }
+                          - { key: [m], unit_price: "4" }
+                          - { key: [l], unit_price: "8" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-pre-on-demand-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dwh-pre-{$inputs.run}", name: Prepaid Analytics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The negotiated price: $2.50 a credit instead of the $3 list price.
+      - stepId: contract-price
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-pre-{$inputs.run}" }
+          - { name: wallet, in: path, value: DWH_CREDIT }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { unit_price: "2.5" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/unit_price/price == "2.5"
+          - condition: $response.body#/unit_price/currency == "USD"
+      # 200 credits (20000 hundredths) at $2.50: $500.
+      - stepId: top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-pre-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "dwh-pre-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 20000, credit_unit: DWH_CREDIT, collection: send_invoice } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "awaiting_payment"
+          - condition: $response.body#/credit_unit/code == "DWH_CREDIT"
+          - condition: $response.body#/amount == 20000
+        outputs:
+          invoice: $response.body#/invoice/id
+      - stepId: top-up-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.top-up.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 50000
+          - condition: $response.body#/lines/0/quantity == "200"
+          - condition: $response.body#/lines/0/unit_price == "2.5"
+          - condition: $response.body#/lines/0/product/code == "dwh-compute-credits"
+      - stepId: pay-top-up
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.top-up.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "dwh-pre-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: ledger
+        operationId: list_credit_ledger
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-pre-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/amount == 20000
+          - condition: $response.body#/data/0/cost/amount == 50000
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dwh-pre1-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-pre2-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-pre3-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-pre-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-pre-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "17.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-pre-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-pre-{$inputs.run}"
+            plan: "dwh-pre-on-demand-{$inputs.run}"
+            external_id: "dwh-pre-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 200 − 50 = 150 credits left.
+      - stepId: check
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-pre-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/balance == 15000
+        onFailure:
+          - { name: wait-for-pricing, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "dwh-pre-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 0
+          - condition: $response.body#/lines/0/credits/consumed == 5000
+          - condition: $response.body#/lines/0/credits/covered == 5000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: dwh-upgrade-to-capacity
+    summary: An on-demand account signs a capacity contract mid-month; the month's compute moves onto it.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: dwh-compute-credits, name: Compute credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload: { code: DWH_CREDIT, name: Compute credit, plural_name: Compute credits, symbol: cr, precision: 2, product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: DWH_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: dwh_compute
+            name: Compute
+            unit: credits
+            type: { type: limit, counted_by: credits, credit_unit: DWH_CREDIT, policy: { resets: { type: never }, at_limit: allow_and_bill } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "dwh-up-hours-{$inputs.run}", name: Warehouse hours, event_code: "dwh_up_query_{$inputs.run}", aggregation: sum, aggregation_key: hours }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: compute-product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-up-compute-{$inputs.run}", name: Compute } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: capacity-product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-up-capacity-{$inputs.run}", name: Capacity } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: on-demand
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-up-on-demand-{$inputs.run}"
+            name: On demand
+            draft:
+              currency: USD
+              charges:
+                - product: "dwh-up-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-up-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1" }
+                          - { key: [s], unit_price: "2" }
+                          - { key: [m], unit_price: "4" }
+                          - { key: [l], unit_price: "8" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-on-demand
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-up-on-demand-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: capacity
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-up-capacity-{$inputs.run}"
+            name: Capacity
+            draft:
+              currency: USD
+              options: [{ alias: annual, name: Annual contract }]
+              charges:
+                - product: "dwh-up-capacity-{$inputs.run}"
+                  preset: credit_pack
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: annual
+                      model: { type: flat, price: "2500" }
+                      grant: { amount_decimal: "1000", credit_unit: DWH_CREDIT, expires_after: { unit: billing_period } }
+                - product: "dwh-up-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-up-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1" }
+                          - { key: [s], unit_price: "2" }
+                          - { key: [m], unit_price: "4" }
+                          - { key: [l], unit_price: "8" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-capacity
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-up-capacity-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dwh-up-{$inputs.run}", name: Growing Analytics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dwh-up1-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-up2-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-up3-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-up-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-up-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "17.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-up-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-up-{$inputs.run}"
+            plan: "dwh-up-on-demand-{$inputs.run}"
+            external_id: "dwh-up-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 0
+      # On demand so far: 50 credits × $3 = $150 at month end.
+      - stepId: upcoming-on-demand
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "dwh-up-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 15000
+      # The contract, previewed: $2,500 invoiced now for the year, MRR 250000 / 12 = 20833.
+      - stepId: preview-upgrade
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "dwh-up-{$inputs.run}" }]
+        requestBody: { payload: { plan: "dwh-up-capacity-{$inputs.run}", option: annual, when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/incomplete == false
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 250000
+          - condition: $response.body#/subscription_after/mrr/amount == 20833
+      - stepId: upgrade
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-up-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "dwh-up-change-{$inputs.run}" }
+        requestBody: { payload: { plan: "dwh-up-capacity-{$inputs.run}", option: annual, when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/plan/option == "annual"
+        outputs:
+          invoice: $response.body#/invoices/0/id
+      - stepId: pay-contract
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.upgrade.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "dwh-up-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 250000
+      # The month's 50 credits now come out of the contract's 1000: 950 left, nothing billed.
+      - stepId: check
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-up-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: DWH_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/balance == 95000
+        onFailure:
+          - { name: wait-for-grant, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: upcoming-capacity
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "dwh-up-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 0
+          - condition: $response.body#/lines/0/credits/covered == 5000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: dwh-minimum-spend-licensed
+    summary: A $1,000 monthly minimum spend trues up each month's on-demand compute (needs a license).
+    description: >
+      The minimum is billed on the invoice closing its period, for what the period's charges fell
+      short of it. Back-billed from two months ago: the first month used $150, the second nothing.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: dwh-compute-credits, name: Compute credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload: { code: DWH_CREDIT, name: Compute credit, plural_name: Compute credits, symbol: cr, precision: 2, product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: DWH_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: dwh-compute-credits, prices: { USD: "3" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: dwh_compute
+            name: Compute
+            unit: credits
+            type: { type: limit, counted_by: credits, credit_unit: DWH_CREDIT, policy: { resets: { type: never }, at_limit: allow_and_bill } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "dwh-min-hours-{$inputs.run}", name: Warehouse hours, event_code: "dwh_min_query_{$inputs.run}", aggregation: sum, aggregation_key: hours }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "dwh-min-compute-{$inputs.run}", name: Compute } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dwh-business-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              minimum: { amount: 100000 }
+              charges:
+                - product: "dwh-min-compute-{$inputs.run}"
+                  quantity: { type: metered, metric: "dwh-min-hours-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: DWH_CREDIT, rate: "3" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [size]
+                        rates:
+                          - { key: [xs], unit_price: "1" }
+                          - { key: [s], unit_price: "2" }
+                          - { key: [m], unit_price: "4" }
+                          - { key: [l], unit_price: "8" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/version/minimum/amount == 100000
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dwh-business-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dwh-min-{$inputs.run}", name: Committed Analytics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            allow_backfilling: true
+            events:
+              - { event_id: "dwh-min1-{$inputs.run}", code: "dwh_min_query_{$inputs.run}", customer: "dwh-min-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-min2-{$inputs.run}", code: "dwh_min_query_{$inputs.run}", customer: "dwh-min-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-min3-{$inputs.run}", code: "dwh_min_query_{$inputs.run}", customer: "dwh-min-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-min-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-min-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "17.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-min-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-min-{$inputs.run}"
+            plan: "dwh-business-{$inputs.run}"
+            external_id: "dwh-min-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/minimum/amount == 100000
+        outputs:
+          id: $response.body#/id
+      # First month: $150 of compute + a $850 true-up = $1,000. Second month: $0 + $1,000.
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 100000
+          - condition: $response.body#/data/1/total == 100000
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 15 }

@@ -1,0 +1,1271 @@
+arazzo: 1.0.1
+info:
+  title: Team collaboration suite
+  version: 0.1.0
+  description: >
+    A collaboration suite sold like Slack or Notion: a Free tier, then Pro and Business priced per
+    seat, monthly or annually (the annual price is cheaper), a trial of Business, seats added at once
+    and removed at the period's end, an enterprise-security add-on (SSO, audit log), a launch
+    coupon, and the changes a customer makes and takes back. Amounts are in cents. Each workflow
+    starts its subscriptions today, so a change today credits or bills the whole period.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-catalog-price-rise
+    summary: >
+      Pro sold monthly or annually; its seat price rises in a new version, existing customers stay
+      on the old price until they are moved.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-cat-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A map key cannot carry the run suffix (`quantities: {collab_seats: "3"}`): a fixed code,
+      # created once per tenant and reused by later runs.
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: history-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "collab-cat-history-{$inputs.run}"
+            name: Message history (days)
+            type: { type: value, value_type: number, higher_is_better: true }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $10 a seat each month, or $96 a seat each year (20% off).
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-cat-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: monthly, name: Monthly, default: true }
+                - { alias: annual, name: Annual }
+              charges:
+                - product: "collab-cat-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "10" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: per_unit, unit_price: "96" } }
+              entitlements:
+                - { feature: "collab-cat-history-{$inputs.run}", value: { type: number, number: "3650" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-v1
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-cat-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/number == 1
+          - condition: $response.body#/version/status == "active"
+      - stepId: read-pro
+        operationId: get_plan
+        parameters: [{ name: id_or_code, in: path, value: "collab-cat-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/options/length == 2
+          - condition: $response.body#/version/options/0/default == true
+          - condition: $response.body#/version/options/1/alias == "annual"
+          - condition: $response.body#/version/charges/0/prices/1/cadence == "annual"
+          - condition: $response.body#/version/charges/0/prices/1/model/unit_price == "96"
+
+      - stepId: early-customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-early-{$inputs.run}", name: Early Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 3 seats × 10 = 30 a month.
+      - stepId: early-subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-early-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-early-{$inputs.run}"
+            plan: "collab-cat-pro-{$inputs.run}"
+            option: monthly
+            external_id: "collab-early-{$inputs.run}"
+            quantities: { collab_seats: "3" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/plan/version == 1
+          - condition: $response.body#/cadence == "monthly"
+          - condition: $response.body#/mrr/amount == 3000
+
+      # The price rises to $12 / $120 a seat: a new draft, the entitlements left out are kept.
+      - stepId: price-rise-draft
+        operationId: put_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-cat-pro-{$inputs.run}" }]
+        requestBody:
+          payload:
+            currency: USD
+            options:
+              - { alias: monthly, name: Monthly, default: true }
+              - { alias: annual, name: Annual }
+            charges:
+              - product: "collab-cat-seats-{$inputs.run}"
+                preset: seats
+                quantity: { type: managed, quantity: collab_seats, min: 1 }
+                prices:
+                  - { option: monthly, currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "12" } }
+                  - { option: annual, currency: USD, cadence: annual, model: { type: per_unit, unit_price: "120" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/active_version == 1
+          - condition: $response.body#/version/number == 2
+          - condition: $response.body#/version/status == "draft"
+      - stepId: publish-v2
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-cat-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/number == 2
+          - condition: $response.body#/version/entitlements/length == 1
+      - stepId: versions
+        operationId: list_plan_versions
+        parameters: [{ name: id_or_code, in: path, value: "collab-cat-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/number == 2
+          - condition: $response.body#/data/1/status == "superseded"
+
+      # The early customer keeps version 1 and its price.
+      - stepId: grandfathered
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-early-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/plan/version == 1
+          - condition: $response.body#/mrr/amount == 3000
+      # A new customer gets version 2: 4 seats × 12 = 48.
+      - stepId: new-customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-new-{$inputs.run}", name: New Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: new-subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-new-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-new-{$inputs.run}"
+            plan: "collab-cat-pro-{$inputs.run}"
+            option: monthly
+            external_id: "collab-new-{$inputs.run}"
+            quantities: { collab_seats: "4" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/plan/version == 2
+          - condition: $response.body#/mrr/amount == 4800
+      # Moving the early customer to the new price at its renewal: 3 × 12 = 36 from then on.
+      - stepId: preview-move-to-v2
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-early-{$inputs.run}" }]
+        requestBody: { payload: { plan: "collab-cat-pro-{$inputs.run}", version: 2, when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 1
+          - condition: $response.body#/documents/0/type == "next_invoice"
+          - condition: $response.body#/documents/0/total == 3600
+          - condition: $response.body#/subscription_after/plan/version == 2
+          - condition: $response.body#/subscription_after/mrr/amount == 3600
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-free-to-pro
+    summary: >
+      A team starts on Free (90 days of history, no guests) and upgrades to Pro with 3 seats, which
+      unlocks unlimited history and 10 guests at once.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-free-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: history-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "collab-free-history-{$inputs.run}"
+            name: Message history (days)
+            type: { type: value, value_type: number, higher_is_better: true }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Guests are counted by the app, which sends the count with each check.
+      - stepId: guests-feature
+        operationId: create_feature
+        requestBody:
+          payload: { code: "collab-free-guests-{$inputs.run}", name: Guests, type: { type: limit, counted_by: app } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: free
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-free-free-{$inputs.run}"
+            name: Free
+            type: free
+            draft:
+              currency: USD
+              charges: []
+              entitlements:
+                - { feature: "collab-free-history-{$inputs.run}", value: { type: number, number: "90" } }
+                - { feature: "collab-free-guests-{$inputs.run}", value: { type: limit, limit: "0" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-free
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-free-free-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-free-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: monthly, name: Monthly, default: true }
+                - { alias: annual, name: Annual }
+              charges:
+                - product: "collab-free-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "10" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: per_unit, unit_price: "96" } }
+              entitlements:
+                - { feature: "collab-free-history-{$inputs.run}", value: { type: number, number: "3650" } }
+                - { feature: "collab-free-guests-{$inputs.run}", value: { type: limit, limit: "10" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-pro
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-free-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-starter-{$inputs.run}", name: Free Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe-free
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-free-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-starter-{$inputs.run}"
+            plan: "collab-free-free-{$inputs.run}"
+            external_id: "collab-starter-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/mrr/amount == 0
+        outputs:
+          id: $response.body#/id
+      - stepId: free-history
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-starter-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-free-history-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/value/number == "90"
+      - stepId: free-no-guest
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-starter-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-free-guests-{$inputs.run}", current_count: "0" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+
+      # Started today, the whole period is left: 3 seats × 10 = 30 billed now, 30 a month after.
+      - stepId: preview-upgrade
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-starter-{$inputs.run}" }]
+        requestBody:
+          payload:
+            plan: "collab-free-pro-{$inputs.run}"
+            option: monthly
+            quantities: { collab_seats: "3" }
+            when: { type: immediate }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 3000
+          - condition: $response.body#/subscription_after/plan/option == "monthly"
+          - condition: $response.body#/subscription_after/mrr/amount == 3000
+      - stepId: upgrade
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-starter-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "collab-free-upgrade-{$inputs.run}" }
+        requestBody:
+          payload:
+            plan: "collab-free-pro-{$inputs.run}"
+            option: monthly
+            quantities: { collab_seats: "3" }
+            when: { type: immediate }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/quantities/collab_seats/held == "3"
+          - condition: $response.body#/subscription/mrr/amount == 3000
+      - stepId: pro-history
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-starter-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-free-history-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/number == "3650"
+      # 4 guests invited, 10 allowed: 6 left.
+      - stepId: pro-guests
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-starter-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-free-guests-{$inputs.run}", current_count: "4" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/limit == "10"
+          - condition: $response.body#/remaining == "6"
+      - stepId: invoices
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe-free.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 3000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-business-trial
+    summary: >
+      Business comes with a 14-day trial (the plan's own offer); the trial gives its limits, is
+      extended by a week, then ended early by the customer, which bills the first month.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-trial-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: guests-feature
+        operationId: create_feature
+        requestBody:
+          payload: { code: "collab-trial-guests-{$inputs.run}", name: Guests, type: { type: limit, counted_by: app } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: business
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-trial-business-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "collab-trial-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "18" } }]
+              entitlements:
+                - { feature: "collab-trial-guests-{$inputs.run}", value: { type: limit, limit: "50" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-trial-business-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: trial-offer
+        operationId: update_plan
+        parameters: [{ name: id_or_code, in: path, value: "collab-trial-business-{$inputs.run}" }]
+        requestBody:
+          payload: { offer: { type: own, trial: { days: 14, payment_method: optional } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/offer/trial/days == 14
+          - condition: $response.body#/offer/trial/at_end/type == "convert"
+
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-trial-{$inputs.run}", name: Trial Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # No `trial` sent: the plan's offer gives it.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-trial-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-trial-{$inputs.run}"
+            plan: "collab-trial-business-{$inputs.run}"
+            external_id: "collab-trial-{$inputs.run}"
+            quantities: { collab_seats: "4" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "trial_active"
+          - condition: $response.body#/trial/status == "active"
+          - condition: $response.body#/trial/days == 14
+          - condition: $response.body#/mrr/amount == 0
+        outputs:
+          id: $response.body#/id
+      - stepId: nothing-billed
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 0
+      - stepId: trial-guests
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-trial-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-trial-guests-{$inputs.run}", current_count: "20" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/limit == "50"
+      - stepId: extend
+        operationId: extend_trial
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-trial-{$inputs.run}" }]
+        requestBody: { payload: { days: 7 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "trial_active"
+          - condition: $response.body#/trial/days == 21
+      # Ended today: billing starts today, a full month of 4 seats × 18 = 72.
+      - stepId: end-trial
+        operationId: end_trial
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-trial-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "collab-trial-end-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/trial/status == "converted"
+          - condition: $response.body#/mrr/amount == 7200
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 7200
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 10 }
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-trial-estimates
+    summary: >
+      What a trialing customer is shown before paying: the first charge estimated on the
+      subscription, and the preview of ending the trial today. Both must price the seats held.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-est-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: business
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-est-business-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "collab-est-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "18" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-est-business-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-estimate-{$inputs.run}", name: Estimate Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A trial of the subscription's own terms. Once converted it bills 4 seats × 18 = 72 a month.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-estimate-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-estimate-{$inputs.run}"
+            plan: "collab-est-business-{$inputs.run}"
+            external_id: "collab-estimate-{$inputs.run}"
+            quantities: { collab_seats: "4" }
+            trial: { type: custom, days: 14 }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "trial_active"
+      - stepId: first-charge-estimate
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-estimate-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/trial/first_charge_estimate/amount == 7200
+      # Ending it today would bill what `end_trial` bills: a full month of 4 seats, 72.
+      - stepId: preview-end
+        operationId: preview_trial_end
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-estimate-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "converted"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 7200
+          - condition: $response.body#/subscription_after/status == "active"
+          - condition: $response.body#/subscription_after/mrr/amount == 7200
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-seats
+    summary: Seats added take effect and bill at once; seats removed wait for the period's end.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-seats-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-seats-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "collab-seats-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "10" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-seats-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-team-{$inputs.run}", name: Seats Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 5 seats × 10 = 50.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-seats-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-team-{$inputs.run}"
+            plan: "collab-seats-pro-{$inputs.run}"
+            external_id: "collab-team-{$inputs.run}"
+            quantities: { collab_seats: "5" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 5000
+        outputs:
+          id: $response.body#/id
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 5000
+
+      # Two people join: 2 × 10 for the whole period (it started today), 70 a month after.
+      - stepId: preview-add
+        operationId: preview_quantity_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-team-{$inputs.run}" }
+          - { name: quantity, in: path, value: collab_seats }
+        requestBody: { payload: { delta: "+2" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/when == "immediate"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 2000
+          - condition: $response.body#/documents/0/lines/0/quantity == "2"
+          - condition: $response.body#/subscription_after/mrr/amount == 7000
+      - stepId: add
+        operationId: change_quantity
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-team-{$inputs.run}" }
+          - { name: quantity, in: path, value: collab_seats }
+          - { name: Idempotency-Key, in: header, value: "collab-seats-add-{$inputs.run}" }
+        requestBody: { payload: { delta: "+2" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/quantities/collab_seats/held == "7"
+        outputs:
+          invoice: $response.body#/invoices/0/id
+      - stepId: add-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.add.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 2000
+
+      # Three leave: nothing is credited, the count drops to 4 at the period's end.
+      - stepId: preview-remove
+        operationId: preview_quantity_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-team-{$inputs.run}" }
+          - { name: quantity, in: path, value: collab_seats }
+        requestBody: { payload: { delta: "-3" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "downgrade"
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 0
+          - condition: $response.body#/subscription_after/mrr/amount == 4000
+      - stepId: remove
+        operationId: change_quantity
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-team-{$inputs.run}" }
+          - { name: quantity, in: path, value: collab_seats }
+          - { name: Idempotency-Key, in: header, value: "collab-seats-remove-{$inputs.run}" }
+        requestBody: { payload: { delta: "-3" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/invoices/length == 0
+      - stepId: pending
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-team-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/quantities/collab_seats/held == "7"
+          - condition: $response.body#/quantities/collab_seats/pending/0/value == "4"
+          - condition: $response.body#/mrr/amount == 7000
+      # The renewal bills the 4 seats left: 4 × 10 = 40.
+      - stepId: renewal
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-team-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 4000
+          - condition: $response.body#/lines/0/quantity == "4"
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-annual-switch
+    summary: >
+      A monthly Pro team switches to annual billing: the month just paid is credited back and the
+      year billed at the annual price.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-annual-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-annual-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: monthly, name: Monthly, default: true }
+                - { alias: annual, name: Annual }
+              charges:
+                - product: "collab-annual-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "10" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: per_unit, unit_price: "96" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-annual-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-annual-{$inputs.run}", name: Annual Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 10 seats × 10 = 100 a month.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-annual-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-annual-{$inputs.run}"
+            plan: "collab-annual-pro-{$inputs.run}"
+            option: monthly
+            external_id: "collab-annual-{$inputs.run}"
+            quantities: { collab_seats: "10" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/cadence == "monthly"
+          - condition: $response.body#/mrr/amount == 10000
+      # The year: 10 × 96 = 960 billed now; the month invoiced today (10 seats × 10 = 100) credited
+      # back; MRR 960 / 12 = 80.
+      - stepId: preview-annual
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-annual-{$inputs.run}" }]
+        requestBody: { payload: { plan: "collab-annual-pro-{$inputs.run}", option: annual, when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 96000
+          - condition: $response.body#/documents/1/type == "credit_note"
+          - condition: $response.body#/documents/1/lines/0/quantity == "10"
+          - condition: $response.body#/documents/1/lines/0/unit_price == "10"
+          - condition: $response.body#/subscription_after/plan/option == "annual"
+          - condition: $response.body#/subscription_after/cadence == "annual"
+          - condition: $response.body#/subscription_after/mrr/amount == 8000
+      - stepId: switch
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-annual-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "collab-annual-switch-{$inputs.run}" }
+        requestBody: { payload: { plan: "collab-annual-pro-{$inputs.run}", option: annual, when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/credit_notes/length == 1
+        outputs:
+          invoice: $response.body#/invoices/0/id
+          credit_note: $response.body#/credit_notes/0/id
+      - stepId: annual
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-annual-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/plan/option == "annual"
+          - condition: $response.body#/cadence == "annual"
+          - condition: $response.body#/quantities/collab_seats/held == "10"
+          - condition: $response.body#/mrr/amount == 8000
+      # The month's invoice was not paid yet: the note cancels that debt.
+      - stepId: credit-note
+        operationId: get_credit_note
+        parameters: [{ name: id, in: path, value: $steps.switch.outputs.credit_note }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/origin == "plan_change"
+          - condition: $response.body#/debt_cancelled == 10000
+      # The year's invoice reads as 10 seats at 96, as every seat line does.
+      - stepId: annual-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.switch.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 96000
+          - condition: $response.body#/lines/0/quantity == "10"
+          - condition: $response.body#/lines/0/unit_price == "96"
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-security-add-on
+    summary: >
+      A Business team bought with a 25% launch coupon later adds the enterprise-security add-on,
+      which turns SSO and the audit log on.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-sec-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: security-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-sec-security-{$inputs.run}", name: Enterprise security } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: sso-feature
+        operationId: create_feature
+        requestBody: { payload: { code: "collab-sec-sso-{$inputs.run}", name: SAML SSO, type: { type: boolean } } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: audit-feature
+        operationId: create_feature
+        requestBody: { payload: { code: "collab-sec-audit-{$inputs.run}", name: Audit log, type: { type: boolean } } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $50 a month or $500 a year, held once; it carries SSO and the audit log.
+      - stepId: add-on
+        operationId: create_add_on
+        requestBody:
+          payload:
+            code: "collab-sec-security-{$inputs.run}"
+            name: Enterprise security
+            max_instances: 1
+            charge:
+              product: "collab-sec-security-{$inputs.run}"
+              preset: flat_fee
+              prices:
+                - { currency: USD, cadence: monthly, model: { type: flat, price: "50" } }
+                - { currency: USD, cadence: annual, model: { type: flat, price: "500" } }
+            entitlements:
+              - { feature: "collab-sec-sso-{$inputs.run}", value: { type: "on" } }
+              - { feature: "collab-sec-audit-{$inputs.run}", value: { type: "on" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/entitlements/length == 2
+      - stepId: business
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-sec-business-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              options:
+                - { alias: monthly, name: Monthly, default: true }
+                - { alias: annual, name: Annual }
+              charges:
+                - product: "collab-sec-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "18" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: per_unit, unit_price: "180" } }
+              add_ons: [{ add_on: "collab-sec-security-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-sec-business-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: coupon
+        operationId: create_coupon
+        requestBody:
+          payload:
+            code: "COLLAB25-{$inputs.run}"
+            discount: { type: percentage, percent: "25" }
+            duration: { type: months, months: 3 }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-secure-{$inputs.run}", name: Secure Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 8 seats × 18 = 144; the coupon takes 25% (36) off: 108 billed. MRR ignores the coupon.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-secure-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-secure-{$inputs.run}"
+            plan: "collab-sec-business-{$inputs.run}"
+            option: monthly
+            external_id: "collab-secure-{$inputs.run}"
+            quantities: { collab_seats: "8" }
+            coupons: ["COLLAB25-{$inputs.run}"]
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/coupons/length == 1
+          - condition: $response.body#/coupons/0/status == "active"
+          - condition: $response.body#/mrr/amount == 14400
+        outputs:
+          id: $response.body#/id
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/subtotal == 14400
+          - condition: $response.body#/data/0/discount == 3600
+          - condition: $response.body#/data/0/total == 10800
+      - stepId: sso-denied
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-secure-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-sec-sso-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "not_entitled"
+
+      # Added today: 50 for the whole period now. The renewal: 144 + 50 = 194, 25% off (48.50):
+      # 145.50.
+      - stepId: preview-add-on
+        operationId: preview_amendment
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-secure-{$inputs.run}" }]
+        requestBody:
+          payload:
+            add_ons: { add: [{ add_on: "collab-sec-security-{$inputs.run}" }] }
+            when: { type: immediate }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/subtotal == 5000
+          - condition: $response.body#/documents/1/type == "next_invoice"
+          - condition: $response.body#/documents/1/subtotal == 19400
+          - condition: $response.body#/documents/1/discount == 4850
+          - condition: $response.body#/documents/1/total == 14550
+          - condition: $response.body#/subscription_after/mrr/amount == 19400
+      - stepId: add-add-on
+        operationId: amend_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-secure-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "collab-secure-amend-{$inputs.run}" }
+        requestBody:
+          payload:
+            add_ons: { add: [{ add_on: "collab-sec-security-{$inputs.run}" }] }
+            when: { type: immediate }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/add_ons/length == 1
+          - condition: $response.body#/subscription/mrr/amount == 19400
+      - stepId: sso-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-secure-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-sec-sso-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+      - stepId: audit-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-secure-{$inputs.run}" }]
+        requestBody: { payload: { feature: "collab-sec-audit-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+      - stepId: renewal
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-secure-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/subtotal == 19400
+          - condition: $response.body#/discount == 4850
+          - condition: $response.body#/total == 14550
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-downgrade-revoked
+    summary: >
+      A Business team schedules a downgrade to Pro at the period's end (it would lose the security
+      add-on), then changes its mind and withdraws it.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-down-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: security-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-down-security-{$inputs.run}", name: Enterprise security } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: add-on
+        operationId: create_add_on
+        requestBody:
+          payload:
+            code: "collab-down-security-{$inputs.run}"
+            name: Enterprise security
+            max_instances: 1
+            charge:
+              product: "collab-down-security-{$inputs.run}"
+              preset: flat_fee
+              prices: [{ currency: USD, cadence: monthly, model: { type: flat, price: "50" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-down-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "collab-down-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "10" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-pro
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-down-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: business
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-down-business-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "collab-down-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "18" } }]
+              add_ons: [{ add_on: "collab-down-security-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-business
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-down-business-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-downgrade-{$inputs.run}", name: Downgrade Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 8 seats × 18 + 50 = 194.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-downgrade-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-downgrade-{$inputs.run}"
+            plan: "collab-down-business-{$inputs.run}"
+            external_id: "collab-downgrade-{$inputs.run}"
+            quantities: { collab_seats: "8" }
+            add_ons: [{ add_on: "collab-down-security-{$inputs.run}" }]
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 19400
+
+      # A downgrade never applies mid-period.
+      - stepId: immediate-refused
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
+        requestBody: { payload: { plan: "collab-down-pro-{$inputs.run}", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 422
+          - condition: $response.body#/code == "when_refused"
+          - condition: $response.body#/errors/0/path == "/when/type"
+      # From the next period: 8 × 10 = 80, the add-on Pro does not offer dropped.
+      - stepId: preview-downgrade
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
+        requestBody: { payload: { plan: "collab-down-pro-{$inputs.run}", when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "downgrade"
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 1
+          - condition: $response.body#/documents/0/type == "next_invoice"
+          - condition: $response.body#/documents/0/total == 8000
+          - condition: $response.body#/subscription_after/add_ons/length == 0
+          - condition: $response.body#/subscription_after/mrr/amount == 8000
+      - stepId: downgrade
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "collab-downgrade-change-{$inputs.run}" }
+        requestBody: { payload: { plan: "collab-down-pro-{$inputs.run}", when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/invoices/length == 0
+        outputs:
+          change: $response.body#/scheduled_change
+      - stepId: scheduled
+        operationId: get_subscription_schedule
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/changes/length == 1
+          - condition: $response.body#/changes/0/type == "plan_change"
+      - stepId: renewal-downgraded
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/change == "plan_change"
+          - condition: $response.body#/total == 8000
+      - stepId: revoke
+        operationId: revoke_scheduled_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.downgrade.outputs.change }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/schedule/length == 0
+          - condition: $response.body#/add_ons/length == 1
+          - condition: $response.body#/mrr/amount == 19400
+      - stepId: nothing-scheduled
+        operationId: get_subscription_schedule
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/changes/length == 0
+      - stepId: renewal-kept
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 19400
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: collab-cancel-revoked
+    summary: A team cancels at the period's end, then stays; the cancellation is revoked.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "collab-churn-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: collab_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "collab-churn-pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "collab-churn-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: collab_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "10" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "collab-churn-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "collab-churn-{$inputs.run}", name: Churn Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 6 seats × 10 = 60.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "collab-churn-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "collab-churn-{$inputs.run}"
+            plan: "collab-churn-pro-{$inputs.run}"
+            external_id: "collab-churn-{$inputs.run}"
+            quantities: { collab_seats: "6" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 6000
+      # At the period's end nothing is refunded: no document.
+      - stepId: preview-cancel
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-churn-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 0
+      - stepId: cancel
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "collab-churn-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "collab-churn-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: period_end }, reason: Moving to another tool } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+      - stepId: cancelling
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-churn-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/cancellation/reason == "Moving to another tool"
+          - condition: $response.body#/schedule/0/type == "cancellation"
+      # Ending at the period's end, it renews into nothing.
+      - stepId: renewal-ends
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-churn-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/change == "ends"
+          - condition: $response.body#/total == 0
+      - stepId: revoke
+        operationId: revoke_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-churn-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/schedule/length == 0
+          - condition: $response.body#/mrr/amount == 6000
+      - stepId: renewal-back
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "collab-churn-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 6000

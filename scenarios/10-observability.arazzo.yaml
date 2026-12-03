@@ -1,0 +1,929 @@
+arazzo: 1.0.1
+info:
+  title: Observability platform (per host, log volume, commit options, back-billing)
+  version: 0.1.0
+  description: >
+    An observability platform's products in one family: infrastructure monitoring priced per host
+    (the period's peak host count), log ingestion priced by volume tiers on the GB ingested, and
+    APM as an add-on per APM host. One plan sold in two options, an annual commitment and
+    on-demand, at different host rates. Usage measured before a customer was billed is back-billed
+    from a past start date; events sent wrong are amended or voided and the usage read again.
+    Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, today, tomorrow, months_ago_2]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        today: { type: string, format: date }
+        tomorrow: { type: string, format: date, description: "The end of today's window (exclusive)." }
+        months_ago_2: { type: string, format: date, description: The first day of the month two months ago. }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-catalog
+    summary: The product family, its meters, products, the APM add-on and the two-option plan.
+    description: >
+      Infrastructure Pro: $15 a host on an annual commitment, $18 on-demand, billed on the
+      period's peak host count; logs at $0.10/GB under 1,000 GB, $0.08 from 1,000, $0.05 from
+      10,000, every GB at the rate the volume reaches; APM at $31 an APM host as an add-on.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: family
+        operationId: create_product_family
+        requestBody: { payload: { code: "obs-{$inputs.run}", name: Observability } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Agents report the host count they see; the period's peak is billed.
+      - stepId: hosts-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "obs-hosts-{$inputs.run}"
+            name: Infrastructure hosts
+            event_code: "obs_hosts_{$inputs.run}"
+            aggregation: max
+            aggregation_key: hosts
+            family: "obs-{$inputs.run}"
+            unit_singular: host
+            unit_plural: hosts
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/aggregation == "max"
+          - condition: $response.body#/aggregation_key == "hosts"
+      - stepId: apm-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "obs-apm-hosts-{$inputs.run}"
+            name: APM hosts
+            event_code: "obs_apm_{$inputs.run}"
+            aggregation: max
+            aggregation_key: hosts
+            family: "obs-{$inputs.run}"
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: logs-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "obs-logs-{$inputs.run}"
+            name: Logs ingested
+            event_code: "obs_logs_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: gb
+            family: "obs-{$inputs.run}"
+            unit_singular: GB
+            unit_plural: GB
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: infra-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-infra-{$inputs.run}", name: Infrastructure, family: "obs-{$inputs.run}", icon: cpu } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: logs-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-logs-{$inputs.run}", name: Log management, family: "obs-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: apm-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-apm-{$inputs.run}", name: APM, family: "obs-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: products-of-family
+        operationId: list_products
+        parameters: [{ name: family, in: query, value: "obs-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 3
+      - stepId: metrics-of-family
+        operationId: list_metrics
+        parameters: [{ name: family, in: query, value: "obs-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 3
+      - stepId: apm-add-on
+        operationId: create_add_on
+        requestBody:
+          payload:
+            code: "obs-apm-{$inputs.run}"
+            name: APM
+            charge:
+              product: "obs-apm-{$inputs.run}"
+              quantity: { type: metered, metric: "obs-apm-hosts-{$inputs.run}" }
+              prices: [{ currency: USD, model: { type: per_unit, unit_price: "31" } }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/charge/preset == "usage"
+          - condition: $response.body#/charge/timing/billing == "arrears"
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-pro-{$inputs.run}"
+            name: Infrastructure Pro
+            family: "obs-{$inputs.run}"
+            draft:
+              currency: USD
+              options:
+                - { alias: annual, name: Annual commitment }
+                - { alias: on_demand, name: On-demand }
+              charges:
+                - product: "obs-infra-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-hosts-{$inputs.run}" }
+                  prices:
+                    - { option: annual, currency: USD, model: { type: per_unit, unit_price: "15" } }
+                    - { option: on_demand, currency: USD, model: { type: per_unit, unit_price: "18" } }
+                - product: "obs-logs-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-logs-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: volume
+                        tiers:
+                          - { first_unit: "0", unit_price: "0.10" }
+                          - { first_unit: "1000", unit_price: "0.08" }
+                          - { first_unit: "10000", unit_price: "0.05" }
+              add_ons: [{ add_on: "obs-apm-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/version/options/length == 2
+          # The first option is the default one.
+          - condition: $response.body#/version/options/0/alias == "annual"
+          - condition: $response.body#/version/options/0/default == true
+          - condition: $response.body#/version/charges/0/prices/length == 2
+          - condition: $response.body#/version/charges/0/prices/1/option == "on_demand"
+          # Decimals read back normalized: "0.10" → "0.1".
+          - condition: $response.body#/version/charges/1/prices/0/model/tiers/0/unit_price == "0.1"
+          - condition: $response.body#/version/add_ons/length == 1
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/status == "active"
+      - stepId: versions
+        operationId: list_plan_versions
+        parameters: [{ name: id_or_code, in: path, value: "obs-pro-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-host-pricing
+    summary: Host counts reported through the period; the peak is billed, the latest is shown.
+    description: >
+      Two metrics read the same host-count events: the peak (max), which the plan bills, and the
+      latest count, which the customer's dashboard shows. An on-demand customer's agents report
+      8, then 12, then 10 hosts.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: hosts-peak-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-hp-peak-{$inputs.run}", name: Hosts (peak), event_code: "obs_hp_hosts_{$inputs.run}", aggregation: max, aggregation_key: hosts }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: hosts-latest-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-hp-latest-{$inputs.run}", name: Hosts (now), event_code: "obs_hp_hosts_{$inputs.run}", aggregation: latest, aggregation_key: hosts }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/aggregation == "latest"
+      - stepId: infra-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-hp-infra-{$inputs.run}", name: Infrastructure } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-hp-pro-{$inputs.run}"
+            name: Infrastructure Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: annual, name: Annual commitment }
+                - { alias: on_demand, name: On-demand }
+              charges:
+                - product: "obs-hp-infra-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-hp-peak-{$inputs.run}" }
+                  prices:
+                    - { option: annual, currency: USD, model: { type: per_unit, unit_price: "15" } }
+                    - { option: on_demand, currency: USD, model: { type: per_unit, unit_price: "18" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-hp-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "obs-hp-{$inputs.run}", name: Quanta Retail, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "obs-hp-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "obs-hp-{$inputs.run}"
+            plan: "obs-hp-pro-{$inputs.run}"
+            option: on_demand
+            external_id: "obs-hp-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/plan/option == "on_demand"
+          # Usage only, billed in arrears: nothing recurring.
+          - condition: $response.body#/mrr/amount == 0
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-hp-1-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", timestamp: "{$inputs.today}T00:05:00Z", properties: { hosts: 8, env: prod } }
+              - { event_id: "obs-hp-2-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", timestamp: "{$inputs.today}T00:10:00Z", properties: { hosts: 12, env: prod } }
+              - { event_id: "obs-hp-3-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", timestamp: "{$inputs.today}T00:15:00Z", properties: { hosts: 10, env: prod } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 3
+      # max(8, 12, 10) = 12.
+      - stepId: peak-usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-hp-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "obs-hp-peak-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "12"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # The last report, at 00:15: 10.
+      - stepId: latest-usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-hp-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "obs-hp-latest-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "10"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # On-demand: the peak, 12 hosts × $18 = 216 → 21600.
+      - stepId: upcoming-invoice
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-hp-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/quantity == "12"
+          - condition: $response.body#/lines/0/unit_price == "18"
+          - condition: $response.body#/total == 21600
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-log-volume-tiers
+    summary: Log GB ingested priced by volume tiers; more volume, a lower rate on every GB.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: logs-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-lv-logs-{$inputs.run}", name: Logs ingested, event_code: "obs_lv_logs_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: logs-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-lv-logs-{$inputs.run}", name: Log management } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-lv-logs-{$inputs.run}"
+            name: Log management
+            draft:
+              currency: USD
+              charges:
+                - product: "obs-lv-logs-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-lv-logs-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: volume
+                        tiers:
+                          - { first_unit: "0", unit_price: "0.10" }
+                          - { first_unit: "1000", unit_price: "0.08" }
+                          - { first_unit: "10000", unit_price: "0.05" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-lv-logs-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "obs-lv-{$inputs.run}", name: Streamline Media, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "obs-lv-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "obs-lv-{$inputs.run}"
+            plan: "obs-lv-logs-{$inputs.run}"
+            external_id: "obs-lv-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Log pipelines report each batch's GB.
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-lv-1-{$inputs.run}", code: "obs_lv_logs_{$inputs.run}", customer: "obs-lv-{$inputs.run}", properties: { gb: 400, service: checkout } }
+              - { event_id: "obs-lv-2-{$inputs.run}", code: "obs_lv_logs_{$inputs.run}", customer: "obs-lv-{$inputs.run}", properties: { gb: 700, service: search } }
+              - { event_id: "obs-lv-3-{$inputs.run}", code: "obs_lv_logs_{$inputs.run}", customer: "obs-lv-{$inputs.run}", properties: { gb: 900, service: checkout } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-lv-{$inputs.run}" }
+          - { name: metric, in: query, value: "obs-lv-logs-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "2000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # 400 + 700 + 900 = 2000 GB reaches the 1,000 tier: every GB at 0.08, 160 → 16000.
+      - stepId: upcoming-2000
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-lv-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/0/quantity == "2000"
+          - condition: $response.body#/lines/0/sub_lines/0/unit_price == "0.08"
+          - condition: $response.body#/total == 16000
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # A noisy deploy: 9000 GB more. 11000 GB reaches the 10,000 tier: every GB at 0.05,
+      # 550 → 55000 (at 0.08 it would have been 880).
+      - stepId: ingest-spike
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-lv-4-{$inputs.run}", code: "obs_lv_logs_{$inputs.run}", customer: "obs-lv-{$inputs.run}", properties: { gb: 9000, service: search } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: upcoming-11000
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-lv-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/0/quantity == "11000"
+          - condition: $response.body#/lines/0/sub_lines/0/unit_price == "0.05"
+          - condition: $response.body#/total == 55000
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-annual-commit
+    summary: An on-demand customer commits to a year; its hosts are billed at the annual rate.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: hosts-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-ac-hosts-{$inputs.run}", name: Infrastructure hosts, event_code: "obs_ac_hosts_{$inputs.run}", aggregation: max, aggregation_key: hosts }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: infra-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-ac-infra-{$inputs.run}", name: Infrastructure } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-ac-pro-{$inputs.run}"
+            name: Infrastructure Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: annual, name: Annual commitment }
+                - { alias: on_demand, name: On-demand }
+              charges:
+                - product: "obs-ac-infra-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-ac-hosts-{$inputs.run}" }
+                  prices:
+                    - { option: annual, currency: USD, model: { type: per_unit, unit_price: "15" } }
+                    - { option: on_demand, currency: USD, model: { type: per_unit, unit_price: "18" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-ac-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "obs-ac-{$inputs.run}", name: Helix Bank, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "obs-ac-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "obs-ac-{$inputs.run}"
+            plan: "obs-ac-pro-{$inputs.run}"
+            option: on_demand
+            external_id: "obs-ac-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/plan/option == "on_demand"
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-ac-1-{$inputs.run}", code: "obs_ac_hosts_{$inputs.run}", customer: "obs-ac-{$inputs.run}", properties: { hosts: 20 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # On-demand: 20 hosts × $18 = 360 → 36000.
+      - stepId: upcoming-on-demand
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-ac-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 36000
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # The same plan in its annual option: neither up nor down. From today (the period's first
+      # day), every host of the period at $15: 20 × 15 = 300 → 30000.
+      - stepId: preview-commit
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-ac-{$inputs.run}" }]
+        requestBody: { payload: { plan: "obs-ac-pro-{$inputs.run}", option: annual, when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "lateral"
+          - condition: $response.body#/when == "immediate"
+          - condition: $response.body#/subscription_after/plan/option == "annual"
+          - condition: $response.body#/documents/0/type == "next_invoice"
+          - condition: $response.body#/documents/0/total == 30000
+      - stepId: commit
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-ac-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "obs-ac-commit-{$inputs.run}" }
+        requestBody: { payload: { plan: "obs-ac-pro-{$inputs.run}", option: annual, when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/subscription/plan/option == "annual"
+      - stepId: upcoming-annual
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-ac-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 30000
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-apm-add-on
+    summary: A customer on the annual option buys APM; APM hosts are billed beside the infra hosts.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: hosts-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-ap-hosts-{$inputs.run}", name: Infrastructure hosts, event_code: "obs_ap_hosts_{$inputs.run}", aggregation: max, aggregation_key: hosts }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: apm-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-ap-apm-{$inputs.run}", name: APM hosts, event_code: "obs_ap_apm_{$inputs.run}", aggregation: max, aggregation_key: hosts }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: infra-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-ap-infra-{$inputs.run}", name: Infrastructure } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: apm-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-ap-apm-{$inputs.run}", name: APM } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: apm-add-on
+        operationId: create_add_on
+        requestBody:
+          payload:
+            code: "obs-ap-apm-{$inputs.run}"
+            name: APM
+            charge:
+              product: "obs-ap-apm-{$inputs.run}"
+              quantity: { type: metered, metric: "obs-ap-apm-{$inputs.run}" }
+              prices: [{ currency: USD, model: { type: per_unit, unit_price: "31" } }]
+            max_instances: 1
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-ap-pro-{$inputs.run}"
+            name: Infrastructure Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: annual, name: Annual commitment }
+                - { alias: on_demand, name: On-demand }
+              charges:
+                - product: "obs-ap-infra-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-ap-hosts-{$inputs.run}" }
+                  prices:
+                    - { option: annual, currency: USD, model: { type: per_unit, unit_price: "15" } }
+                    - { option: on_demand, currency: USD, model: { type: per_unit, unit_price: "18" } }
+              add_ons: [{ add_on: "obs-ap-apm-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-ap-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "obs-ap-{$inputs.run}", name: Orbit Logistics, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # No option named: the default one, annual.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "obs-ap-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "obs-ap-{$inputs.run}"
+            plan: "obs-ap-pro-{$inputs.run}"
+            external_id: "obs-ap-{$inputs.run}"
+            add_ons: [{ add_on: "obs-ap-apm-{$inputs.run}" }]
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/plan/option == "annual"
+          - condition: $response.body#/add_ons/length == 1
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-ap-h1-{$inputs.run}", code: "obs_ap_hosts_{$inputs.run}", customer: "obs-ap-{$inputs.run}", properties: { hosts: 10 } }
+              - { event_id: "obs-ap-a1-{$inputs.run}", code: "obs_ap_apm_{$inputs.run}", customer: "obs-ap-{$inputs.run}", properties: { hosts: 4 } }
+              - { event_id: "obs-ap-a2-{$inputs.run}", code: "obs_ap_apm_{$inputs.run}", customer: "obs-ap-{$inputs.run}", properties: { hosts: 5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: apm-usage
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-ap-{$inputs.run}" }
+          - { name: metric, in: query, value: "obs-ap-apm-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # Infra: 10 hosts × $15 = 150; APM: max(4, 5) = 5 hosts × $31 = 155. 305 → 30500.
+      - stepId: upcoming-invoice
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-ap-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/total == 30500
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-back-billing
+    summary: Usage measured during a free evaluation is billed from the contract's past start.
+    description: >
+      The agents ran from the first day of the month two months ago. Their events are ingested
+      first, with their past timestamps; the subscription then starts on that day, and the workers
+      bill each period since. The first period's usage is invoiced; the next had none.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: hosts-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-bb-hosts-{$inputs.run}", name: Infrastructure hosts, event_code: "obs_bb_hosts_{$inputs.run}", aggregation: max, aggregation_key: hosts }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: logs-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-bb-logs-{$inputs.run}", name: Logs ingested, event_code: "obs_bb_logs_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: infra-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-bb-infra-{$inputs.run}", name: Infrastructure } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: logs-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-bb-logs-{$inputs.run}", name: Log management } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-bb-pro-{$inputs.run}"
+            name: Infrastructure Pro
+            draft:
+              currency: USD
+              options:
+                - { alias: annual, name: Annual commitment }
+                - { alias: on_demand, name: On-demand }
+              charges:
+                - product: "obs-bb-infra-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-bb-hosts-{$inputs.run}" }
+                  prices:
+                    - { option: annual, currency: USD, model: { type: per_unit, unit_price: "15" } }
+                    - { option: on_demand, currency: USD, model: { type: per_unit, unit_price: "18" } }
+                - product: "obs-bb-logs-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-bb-logs-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: volume
+                        tiers:
+                          - { first_unit: "0", unit_price: "0.10" }
+                          - { first_unit: "1000", unit_price: "0.08" }
+                          - { first_unit: "10000", unit_price: "0.05" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-bb-pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "obs-bb-{$inputs.run}", name: Polar Freight, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Older than 24 hours: accepted with allow_backfilling (13 months back at most).
+      - stepId: ingest-past
+        operationId: ingest_events
+        requestBody:
+          payload:
+            allow_backfilling: true
+            events:
+              - { event_id: "obs-bb-h1-{$inputs.run}", code: "obs_bb_hosts_{$inputs.run}", customer: "obs-bb-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T01:00:00Z", properties: { hosts: 8 } }
+              - { event_id: "obs-bb-h2-{$inputs.run}", code: "obs_bb_hosts_{$inputs.run}", customer: "obs-bb-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T02:00:00Z", properties: { hosts: 12 } }
+              - { event_id: "obs-bb-h3-{$inputs.run}", code: "obs_bb_hosts_{$inputs.run}", customer: "obs-bb-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T03:00:00Z", properties: { hosts: 10 } }
+              - { event_id: "obs-bb-l1-{$inputs.run}", code: "obs_bb_logs_{$inputs.run}", customer: "obs-bb-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T01:30:00Z", properties: { gb: 600 } }
+              - { event_id: "obs-bb-l2-{$inputs.run}", code: "obs_bb_logs_{$inputs.run}", customer: "obs-bb-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T02:30:00Z", properties: { gb: 600 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 5
+      # Without the flag, a past event is refused.
+      - stepId: ingest-past-refused
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-bb-late-{$inputs.run}", code: "obs_bb_logs_{$inputs.run}", customer: "obs-bb-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T04:00:00Z", properties: { gb: 50 } }
+        successCriteria:
+          - condition: $statusCode == 422
+          - condition: $response.body#/code == "validation_failed"
+      # Metering has the usage before any subscription bills it: wait for it.
+      - stepId: usage-before
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-bb-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.today }
+          - { name: metric, in: query, value: "obs-bb-logs-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "1200"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      - stepId: hosts-before
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-bb-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.today }
+          - { name: metric, in: query, value: "obs-bb-hosts-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "12"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "obs-bb-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "obs-bb-{$inputs.run}"
+            plan: "obs-bb-pro-{$inputs.run}"
+            option: on_demand
+            external_id: "obs-bb-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/billing_day_anchor == 1
+        outputs:
+          id: $response.body#/id
+      # The first period's usage, billed in arrears at its end:
+      #   hosts: max(8, 12, 10) = 12 × $18 = 216 → 21600;
+      #   logs: 600 + 600 = 1200 GB, the 1,000 tier, × 0.08 = 96 → 9600.
+      # 21600 + 9600 = 31200. The second period had no usage: nothing issued for it.
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: status, in: query, value: [finalized] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "recurring"
+          - condition: $response.body#/data/0/total == 31200
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 30 }
+        outputs:
+          invoice: $response.body#/data/0/id
+      - stepId: invoice-lines
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.invoices.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          # One line per charge (in no set order): the hosts' 21600 and the logs' 9600.
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/subtotal == 31200
+          - condition: $response.body#/amount_due == 31200
+      # An invoiced period's events are final: a correction is refused.
+      - stepId: void-invoiced
+        operationId: void_event
+        parameters: [{ name: id, in: path, value: "obs-bb-l1-{$inputs.run}" }]
+        requestBody: { payload: { customer: "obs-bb-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
+      # The current period has nothing yet: the next invoice is empty.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-bb-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 0
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: obs-event-corrections
+    summary: Log batches reported wrong are amended or voided; the usage and the bill follow.
+    description: >
+      Three log batches put the customer at 1,000 GB, the 0.08 tier. One batch was counted ten
+      times too large and is amended; a duplicate sent under another id is voided. The usage falls
+      back under 1,000 GB, so every GB is priced at 0.10 again.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: logs-metric
+        operationId: create_metric
+        requestBody:
+          payload: { code: "obs-ec-logs-{$inputs.run}", name: Logs ingested, event_code: "obs_ec_logs_{$inputs.run}", aggregation: sum, aggregation_key: gb }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: logs-product
+        operationId: create_product
+        requestBody: { payload: { code: "obs-ec-logs-{$inputs.run}", name: Log management } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "obs-ec-logs-{$inputs.run}"
+            name: Log management
+            draft:
+              currency: USD
+              charges:
+                - product: "obs-ec-logs-{$inputs.run}"
+                  quantity: { type: metered, metric: "obs-ec-logs-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: volume
+                        tiers:
+                          - { first_unit: "0", unit_price: "0.10" }
+                          - { first_unit: "1000", unit_price: "0.08" }
+                          - { first_unit: "10000", unit_price: "0.05" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "obs-ec-logs-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "obs-ec-{$inputs.run}", name: Kestrel Games, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "obs-ec-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "obs-ec-{$inputs.run}"
+            plan: "obs-ec-logs-{$inputs.run}"
+            external_id: "obs-ec-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-ec-1-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", timestamp: "{$inputs.today}T00:01:00Z", properties: { gb: 300, service: api } }
+              - { event_id: "obs-ec-2-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", timestamp: "{$inputs.today}T00:02:00Z", properties: { gb: 200, service: web } }
+              - { event_id: "obs-ec-3-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", timestamp: "{$inputs.today}T00:03:00Z", properties: { gb: 500, service: worker } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # 300 + 200 + 500 = 1000 GB: the 1,000 tier, 1000 × 0.08 = 80 → 8000.
+      - stepId: usage-before
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-ec-{$inputs.run}" }
+          - { name: metric, in: query, value: "obs-ec-logs-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "1000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      - stepId: upcoming-before
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-ec-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 8000
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # The worker's batch was 50 GB, not 500: its properties replaced, the timestamp kept.
+      - stepId: amend
+        operationId: amend_event
+        parameters:
+          - { name: id, in: path, value: "obs-ec-3-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "obs-ec-amend-{$inputs.run}" }
+        requestBody:
+          payload:
+            customer: "obs-ec-{$inputs.run}"
+            timestamp: "{$inputs.today}T00:03:00Z"
+            properties: { gb: 50, service: worker }
+        successCriteria: [{ condition: $statusCode == 202 }]
+      # The web batch was the api batch sent twice under another id: voided.
+      - stepId: void
+        operationId: void_event
+        parameters:
+          - { name: id, in: path, value: "obs-ec-2-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "obs-ec-void-{$inputs.run}" }
+        requestBody: { payload: { customer: "obs-ec-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 202 }]
+      # An event nobody sent cannot be corrected.
+      - stepId: void-unknown
+        operationId: void_event
+        parameters: [{ name: id, in: path, value: "obs-ec-missing-{$inputs.run}" }]
+        requestBody: { payload: { customer: "obs-ec-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 404 }]
+      # 300 + 50 = 350 GB.
+      - stepId: usage-after
+        operationId: get_subscription_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-ec-{$inputs.run}" }
+          - { name: metric, in: query, value: "obs-ec-logs-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "350"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # Under 1,000 GB: every GB at 0.10, 350 × 0.10 = 35 → 3500.
+      - stepId: upcoming-after
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "obs-ec-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/0/quantity == "350"
+          - condition: $response.body#/lines/0/sub_lines/0/unit_price == "0.1"
+          - condition: $response.body#/total == 3500
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }

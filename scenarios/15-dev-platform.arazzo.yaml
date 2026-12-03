@@ -1,0 +1,809 @@
+arazzo: 1.0.1
+info:
+  title: Developer platform
+  version: 0.1.0
+  description: >
+    A developer platform (CI and code hosting): a Free plan whose build minutes are counted from
+    the build events and refused past the limit (with a little grace), a Team plan per seat raising
+    the limits and unlocking protected branches, plans sold per workspace with their own limits,
+    and an override for one customer. The app checks an entitlement before each build. Amounts are
+    in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  - workflowId: free-plan-build-minutes
+    summary: Free build minutes counted from build events, refused past the limit and its 10% grace.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # Each finished build reports the minutes it ran.
+      - stepId: minutes-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "dp-minutes-{$inputs.run}"
+            name: Build minutes
+            event_code: "dp_build_finished_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: minutes
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Counted again each billing period; past the limit a build is refused, with 10% grace so a
+      # build already running is not cut off.
+      - stepId: minutes-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "dp_minutes_{$inputs.run}"
+            name: Build minutes
+            unit: minutes
+            type:
+              type: limit
+              counted_by: events
+              metric: "dp-minutes-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny, grace_percent: "10", threshold_percents: ["80", "100"] }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type/policy/grace_percent == "10"
+      - stepId: free
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dp-free-{$inputs.run}"
+            name: Free
+            type: free
+            draft:
+              currency: USD
+              charges: []
+              entitlements:
+                - { feature: "dp_minutes_{$inputs.run}", value: { type: limit, limit: "1000" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "free"
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dp-free-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dp-hobby-{$inputs.run}", name: Hobby Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dp-hobby-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dp-hobby-{$inputs.run}"
+            plan: "dp-free-{$inputs.run}"
+            external_id: "dp-hobby-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/mrr/amount == 0
+
+      # 950 of the 1,000 minutes used this period.
+      - stepId: builds
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dp-hobby-b1-{$inputs.run}", code: "dp_build_finished_{$inputs.run}", customer: "dp-hobby-{$inputs.run}", properties: { minutes: 600, repo: api } }
+              - { event_id: "dp-hobby-b2-{$inputs.run}", code: "dp_build_finished_{$inputs.run}", customer: "dp-hobby-{$inputs.run}", properties: { minutes: 350, repo: web } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 2
+      # A 50-minute build fits exactly: 950 + 50 = 1,000.
+      - stepId: check-50
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_minutes_{$inputs.run}", requested: "50" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/used == "950"
+          - condition: $response.body#/limit == "1000"
+          - condition: $response.body#/remaining == "50"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # A 100-minute one runs into the grace: 1,050 <= 1,000 × 110% = 1,100, still allowed.
+      - stepId: check-100
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_minutes_{$inputs.run}", requested: "100" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+      # A 151-minute one goes past it: 1,101 > 1,100, refused until the period resets.
+      - stepId: check-151
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_minutes_{$inputs.run}", requested: "151" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+          - condition: $response.body#/reason_type == "denied"
+
+      # The 100-minute build ran (and 20 more): 1,070 used, past the limit, within the grace.
+      - stepId: more-builds
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dp-hobby-b3-{$inputs.run}", code: "dp_build_finished_{$inputs.run}", customer: "dp-hobby-{$inputs.run}", properties: { minutes: 120, repo: api } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: still-within-grace
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_minutes_{$inputs.run}", requested: "0" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/used == "1070"
+          - condition: $response.body#/remaining == "0"
+          - condition: $response.body#/near_limit == true
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # 30 minutes of grace are left (1,100 - 1,070): a 31-minute build is refused.
+      - stepId: check-30
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_minutes_{$inputs.run}", requested: "30" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+      - stepId: check-31
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_minutes_{$inputs.run}", requested: "31" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+      # The usage page reads the same.
+      - stepId: snapshot
+        operationId: get_customer_entitlement
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-hobby-{$inputs.run}" }
+          - { name: feature, in: path, value: "dp_minutes_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/limit == "1000"
+          - condition: $response.body#/levels/0/used == "1070"
+          - condition: $response.body#/levels/0/policy/at_limit == "deny"
+
+  - workflowId: upgrade-free-to-team
+    summary: A team out of free minutes upgrades to Team for 5 seats; the checks refused before allow after.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: minutes-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "dp-up-minutes-{$inputs.run}"
+            name: Build minutes
+            event_code: "dp_up_build_finished_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: minutes
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: minutes-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "dp_up_minutes_{$inputs.run}"
+            name: Build minutes
+            unit: minutes
+            type:
+              type: limit
+              counted_by: events
+              metric: "dp-up-minutes-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny, grace_percent: "10" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: protected-branches
+        operationId: create_feature
+        requestBody:
+          payload: { code: "dp_up_protected_branches_{$inputs.run}", name: Protected branches, type: { type: boolean } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Subscriptions name their seat count by the quantity's code, a map key: a fixed code.
+      - stepId: seats
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: dp_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: team-product
+        operationId: create_product
+        requestBody: { payload: { code: "dp-up-team-{$inputs.run}", name: Team seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: free
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dp-up-free-{$inputs.run}"
+            name: Free
+            type: free
+            draft:
+              currency: USD
+              charges: []
+              entitlements:
+                - { feature: "dp_up_minutes_{$inputs.run}", value: { type: limit, limit: "1000" } }
+                - { feature: "dp_up_protected_branches_{$inputs.run}", value: { type: "off" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-free
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dp-up-free-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: team
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dp-up-team-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "dp-up-team-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: dp_seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "4" } }]
+              entitlements:
+                - { feature: "dp_up_minutes_{$inputs.run}", value: { type: limit, limit: "3000" } }
+                - { feature: "dp_up_protected_branches_{$inputs.run}", value: { type: "on" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-team
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dp-up-team-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dp-startup-{$inputs.run}", name: Startup Inc, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe-free
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dp-startup-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dp-startup-{$inputs.run}"
+            plan: "dp-up-free-{$inputs.run}"
+            external_id: "dp-startup-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 0
+        outputs:
+          id: $response.body#/id
+      # 1,200 minutes used: past the 1,000 and its grace (1,100).
+      - stepId: builds
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dp-startup-b1-{$inputs.run}", code: "dp_up_build_finished_{$inputs.run}", customer: "dp-startup-{$inputs.run}", properties: { minutes: 700 } }
+              - { event_id: "dp-startup-b2-{$inputs.run}", code: "dp_up_build_finished_{$inputs.run}", customer: "dp-startup-{$inputs.run}", properties: { minutes: 500 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+
+      # Before: the next build is refused, and protected branches are not included.
+      - stepId: build-refused
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-startup-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_up_minutes_{$inputs.run}", requested: "1" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+          - condition: $response.body#/used == "1200"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: branches-refused
+        operationId: check_entitlement_by_query
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-startup-{$inputs.run}" }
+          - { name: feature, in: path, value: "dp_up_protected_branches_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+
+      # Team for 5 seats from today, the period's first day: 5 × 4 = 20 for the whole period.
+      - stepId: preview-team
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-startup-{$inputs.run}" }]
+        requestBody:
+          payload: { plan: "dp-up-team-{$inputs.run}", quantities: { dp_seats: "5" }, when: { type: immediate } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 2000
+          - condition: $response.body#/subscription_after/quantities/dp_seats/held == "5"
+          - condition: $response.body#/subscription_after/mrr/amount == 2000
+      - stepId: upgrade
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-startup-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "dp-startup-team-{$inputs.run}" }
+        requestBody:
+          payload: { plan: "dp-up-team-{$inputs.run}", quantities: { dp_seats: "5" }, when: { type: immediate } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/mrr/amount == 2000
+
+      # After: 3,000 minutes, 1,200 used, 1,800 left; protected branches on.
+      - stepId: build-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-startup-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_up_minutes_{$inputs.run}", requested: "1" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/limit == "3000"
+          - condition: $response.body#/used == "1200"
+          - condition: $response.body#/remaining == "1800"
+      - stepId: branches-allowed
+        operationId: check_entitlement_by_query
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-startup-{$inputs.run}" }
+          - { name: feature, in: path, value: "dp_up_protected_branches_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+      - stepId: invoices
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe-free.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/0/total == 2000
+
+  - workflowId: plans-per-workspace
+    summary: Each workspace of an organization has its own plan and its own build minutes.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # A resource type's code and keys are unique per tenant and cannot carry the run suffix
+      # (lowercase letters, digits and underscores): fixed, created once and reused.
+      - stepId: workspace-type
+        operationId: create_resource_type
+        requestBody:
+          payload: { code: dp_workspace, name: Workspace, plural_name: Workspaces, keys: [dp_workspace_id] }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      # Build events carry the workspace they ran in: each workspace's subscription bills its own.
+      - stepId: minutes-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "dp-ws-minutes-{$inputs.run}"
+            name: Build minutes
+            event_code: "dp_ws_build_finished_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: minutes
+            attributed_to: { type: resource_type, resource_type: dp_workspace }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/attributed_to/resource_type == "dp_workspace"
+      - stepId: minutes-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "dp_ws_minutes_{$inputs.run}"
+            name: Build minutes
+            unit: minutes
+            applies_per: dp_workspace
+            type:
+              type: limit
+              counted_by: events
+              metric: "dp-ws-minutes-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny, grace_percent: "10" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/applies_per/code == "dp_workspace"
+      - stepId: team-product
+        operationId: create_product
+        requestBody: { payload: { code: "dp-ws-team-{$inputs.run}", name: Team workspace } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: free
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dp-ws-free-{$inputs.run}"
+            name: Free workspace
+            type: free
+            sold_for: dp_workspace
+            draft:
+              currency: USD
+              charges: []
+              entitlements:
+                - { feature: "dp_ws_minutes_{$inputs.run}", value: { type: limit, limit: "1000" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-free
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dp-ws-free-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: team
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dp-ws-team-{$inputs.run}"
+            name: Team workspace
+            sold_for: dp_workspace
+            draft:
+              currency: USD
+              charges:
+                - product: "dp-ws-team-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "30" } }]
+              entitlements:
+                - { feature: "dp_ws_minutes_{$inputs.run}", value: { type: limit, limit: "3000" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-team
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dp-ws-team-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dp-org-{$inputs.run}", name: Big Org, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The organization's workspaces, stored under it by their key.
+      - stepId: web-workspace
+        operationId: put_resource
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }
+          - { name: type, in: path, value: dp_workspace }
+          - { name: key, in: path, value: web }
+        requestBody: { payload: { name: Web app } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/key == "web"
+      - stepId: api-workspace
+        operationId: put_resource
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }
+          - { name: type, in: path, value: dp_workspace }
+          - { name: key, in: path, value: api }
+        requestBody: { payload: { name: Public API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: workspaces
+        operationId: list_resources
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }
+          - { name: type, in: query, value: dp_workspace }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+
+      # The web workspace on Team (30 a month), the api workspace on Free.
+      - stepId: web-on-team
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dp-org-web-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dp-org-{$inputs.run}"
+            plan: "dp-ws-team-{$inputs.run}"
+            external_id: "dp-org-web-{$inputs.run}"
+            resource: { type: dp_workspace, key: web }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/resource/key == "web"
+          - condition: $response.body#/mrr/amount == 3000
+        outputs:
+          id: $response.body#/id
+      - stepId: api-on-free
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dp-org-api-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dp-org-{$inputs.run}"
+            plan: "dp-ws-free-{$inputs.run}"
+            external_id: "dp-org-api-{$inputs.run}"
+            resource: { type: dp_workspace, key: api }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/resource/key == "api"
+          - condition: $response.body#/mrr/amount == 0
+
+      # 2,500 minutes in web, 1,050 in api, 20 in a docs workspace no plan covers.
+      - stepId: builds
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dp-org-b1-{$inputs.run}", code: "dp_ws_build_finished_{$inputs.run}", customer: "dp-org-{$inputs.run}", properties: { minutes: 2500, dp_workspace_id: web } }
+              - { event_id: "dp-org-b2-{$inputs.run}", code: "dp_ws_build_finished_{$inputs.run}", customer: "dp-org-{$inputs.run}", properties: { minutes: 1050, dp_workspace_id: api } }
+              - { event_id: "dp-org-b3-{$inputs.run}", code: "dp_ws_build_finished_{$inputs.run}", customer: "dp-org-{$inputs.run}", properties: { minutes: 20, dp_workspace_id: docs } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 3
+      # A 200-minute build in web: 2,700 <= 3,000.
+      - stepId: web-build
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }]
+        requestBody:
+          payload: { feature: "dp_ws_minutes_{$inputs.run}", requested: "200", resource: { type: dp_workspace, key: web } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/used == "2500"
+          - condition: $response.body#/limit == "3000"
+          - condition: $response.body#/remaining == "500"
+          - condition: $response.body#/levels/0/resource/key == "web"
+          - condition: $response.body#/levels/0/deciding_subscription/id == $steps.web-on-team.outputs.id
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # The same build in api: 1,250 > 1,100 (Free's 1,000 and its grace), refused.
+      - stepId: api-build
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }]
+        requestBody:
+          payload: { feature: "dp_ws_minutes_{$inputs.run}", requested: "200", resource: { type: dp_workspace, key: api } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+          - condition: $response.body#/used == "1050"
+          - condition: $response.body#/limit == "1000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # A workspace without a plan has no build minutes; asked without a workspace, the check
+      # cannot answer.
+      - stepId: docs-build
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }]
+        requestBody:
+          payload: { feature: "dp_ws_minutes_{$inputs.run}", resource: { type: dp_workspace, key: docs } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "not_subscribed"
+      - stepId: no-workspace
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_ws_minutes_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "resource_required"
+          - condition: $response.body#/reason_type == "misconfigured"
+
+      # The api workspace moves to Team: 30 for the period, and its build goes through.
+      - stepId: api-to-team
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-org-api-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "dp-org-api-team-{$inputs.run}" }
+        requestBody: { payload: { plan: "dp-ws-team-{$inputs.run}", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/subscription/mrr/amount == 3000
+      - stepId: api-build-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-org-{$inputs.run}" }]
+        requestBody:
+          payload: { feature: "dp_ws_minutes_{$inputs.run}", requested: "200", resource: { type: dp_workspace, key: api } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/limit == "3000"
+          - condition: $response.body#/remaining == "1950"
+      - stepId: web-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.web-on-team.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 3000
+
+  - workflowId: customer-override
+    summary: One customer on Free gets more build minutes and protected branches for a sponsorship, then loses them.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: minutes-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "dp-ov-minutes-{$inputs.run}"
+            name: Build minutes
+            event_code: "dp_ov_build_finished_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: minutes
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: minutes-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "dp_ov_minutes_{$inputs.run}"
+            name: Build minutes
+            unit: minutes
+            type:
+              type: limit
+              counted_by: events
+              metric: "dp-ov-minutes-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny, grace_percent: "10" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: protected-branches
+        operationId: create_feature
+        requestBody:
+          payload: { code: "dp_ov_protected_branches_{$inputs.run}", name: Protected branches, type: { type: boolean } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: free
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "dp-ov-free-{$inputs.run}"
+            name: Free
+            type: free
+            draft:
+              currency: USD
+              charges: []
+              entitlements:
+                - { feature: "dp_ov_minutes_{$inputs.run}", value: { type: limit, limit: "1000" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "dp-ov-free-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: oss
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dp-oss-{$inputs.run}", name: Open Source Foundation, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: oss-subscribes
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dp-oss-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dp-oss-{$inputs.run}"
+            plan: "dp-ov-free-{$inputs.run}"
+            external_id: "dp-oss-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: other
+        operationId: create_customer
+        requestBody: { payload: { external_id: "dp-other-{$inputs.run}", name: Other Project, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: other-subscribes
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dp-other-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dp-other-{$inputs.run}"
+            plan: "dp-ov-free-{$inputs.run}"
+            external_id: "dp-other-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Both used 1,500 minutes: past Free's 1,100 with grace.
+      - stepId: builds
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dp-oss-b1-{$inputs.run}", code: "dp_ov_build_finished_{$inputs.run}", customer: "dp-oss-{$inputs.run}", properties: { minutes: 1500 } }
+              - { event_id: "dp-other-b1-{$inputs.run}", code: "dp_ov_build_finished_{$inputs.run}", customer: "dp-other-{$inputs.run}", properties: { minutes: 1500 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: oss-refused
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_ov_minutes_{$inputs.run}", requested: "10" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/used == "1500"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+
+      # The foundation is sponsored: 10,000 minutes (raised, so a plan granting more would still
+      # win) and protected branches, for this customer only.
+      - stepId: minutes-override
+        operationId: create_entitlement_override
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }]
+        requestBody:
+          payload:
+            feature: "dp_ov_minutes_{$inputs.run}"
+            value: { type: limit, limit: "10000" }
+            effect: raise_to
+            reason: Open-source sponsorship
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/effect == "raise_to"
+          - condition: $response.body#/owner/type == "customer"
+        outputs:
+          id: $response.body#/id
+      - stepId: branches-override
+        operationId: create_entitlement_override
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }]
+        requestBody:
+          payload:
+            feature: "dp_ov_protected_branches_{$inputs.run}"
+            value: { type: "on" }
+            reason: Open-source sponsorship
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: overrides
+        operationId: list_entitlement_overrides
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+      # 1,500 of 10,000 used: 8,500 left.
+      - stepId: oss-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_ov_minutes_{$inputs.run}", requested: "10" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/limit == "10000"
+          - condition: $response.body#/remaining == "8500"
+      - stepId: oss-branches
+        operationId: check_entitlement_by_query
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }
+          - { name: feature, in: path, value: "dp_ov_protected_branches_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+      # The other customer on the same plan is unchanged.
+      - stepId: other-still-refused
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-other-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_ov_minutes_{$inputs.run}", requested: "10" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/limit == "1000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: other-branches
+        operationId: check_entitlement_by_query
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-other-{$inputs.run}" }
+          - { name: feature, in: path, value: "dp_ov_protected_branches_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+
+      # The sponsorship ends: the override is revoked, Free's limit applies again.
+      - stepId: end-sponsorship
+        operationId: delete_entitlement_override
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.minutes-override.outputs.id }
+        successCriteria: [{ condition: $statusCode == 204 }]
+      - stepId: oss-refused-again
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "dp-oss-{$inputs.run}" }]
+        requestBody: { payload: { feature: "dp_ov_minutes_{$inputs.run}", requested: "10" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/limit == "1000"
+      # The row is kept, revoked: its history reads it.
+      - stepId: override-history
+        operationId: get_entitlement_history
+        parameters: [{ name: id, in: path, value: $steps.minutes-override.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/value/limit == "10000"

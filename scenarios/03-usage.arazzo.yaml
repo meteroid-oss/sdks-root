@@ -1,0 +1,112 @@
+arazzo: 1.0.1
+info:
+  title: Usage-based billing
+  version: 0.1.0
+  description: >
+    A metric counting events, a plan pricing it per unit, events ingested for a customer, and the
+    usage read back once metering has aggregated it.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, today, tomorrow]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        today: { type: string, format: date }
+        tomorrow: { type: string, format: date, description: "The end of today's window (exclusive)." }
+
+workflows:
+  - workflowId: usage-per-unit
+    summary: Count API calls, price them per unit, ingest events, read the usage back.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "api-calls-{$inputs.run}"
+            name: API calls
+            event_code: "api_call_{$inputs.run}"
+            aggregation: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "api-{$inputs.run}"
+                  quantity: { type: metered, metric: "api-calls-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.01" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters:
+          - { name: id_or_code, in: path, value: "payg-{$inputs.run}" }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "usage-{$inputs.run}", name: Usage Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters:
+          - { name: Idempotency-Key, in: header, value: "usage-sub-{$inputs.run}" }
+        requestBody:
+          payload:
+            customer: "usage-{$inputs.run}"
+            plan: "payg-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+
+      # Events name the customer by its external id; a retried event_id is counted once.
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "evt-1-{$inputs.run}", code: "api_call_{$inputs.run}", customer: "usage-{$inputs.run}", properties: { path: /v1/a } }
+              - { event_id: "evt-2-{$inputs.run}", code: "api_call_{$inputs.run}", customer: "usage-{$inputs.run}", properties: { path: /v1/b } }
+              - { event_id: "evt-3-{$inputs.run}", code: "api_call_{$inputs.run}", customer: "usage-{$inputs.run}", properties: { path: /v1/c } }
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: ingest-duplicate
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "evt-3-{$inputs.run}", code: "api_call_{$inputs.run}", customer: "usage-{$inputs.run}", properties: { path: /v1/c } }
+        successCriteria:
+          - condition: $statusCode == 200
+
+      # Metering is asynchronous: poll until the three distinct events are counted.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "usage-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "api-calls-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "3"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }

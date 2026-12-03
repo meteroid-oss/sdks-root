@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Starts a fresh stack (compose.yml) and prints what the scenarios need, as lines for $GITHUB_ENV
+# or `export`:
+#
+#   METEROID_BASE_URL, METEROID_API_KEY        for run.sh (Respect)
+#   METEROID_TEST_BASE_URL, METEROID_TEST_API_KEY, METEROID_TEST_INPUT_*
+#                                              for the SDK tests perseid generates
+#
+#   TEST_CLOCK_ENABLED=true LICENSE_ACTIVATION_CODE=… scenarios/stack/up.sh >> "$GITHUB_ENV"
+#
+# Any stack of this project is removed first, with its data. `docker compose -p meteroid-scenarios
+# down -v` removes it after. Logs: `docker compose -p meteroid-scenarios logs`.
+set -euo pipefail
+# GNU date (Linux, CI); on macOS install coreutils and put its gnubin first in PATH.
+
+here="$(cd "$(dirname "$0")" && pwd)"
+compose=(docker compose -f "$here/compose.yml")
+port="${METEROID_PORT:-8084}"
+base="http://localhost:$port"
+
+"${compose[@]}" down -v --remove-orphans >&2 2>/dev/null || true
+rm -rf "$here/out"
+mkdir -p "$here/out"
+chmod 777 "$here/out"
+if [ -n "${LICENSE_ACTIVATION_CODE:-}" ]; then
+  (umask 077; printf 'LICENSE_ACTIVATION_CODE=%s\n' "$LICENSE_ACTIVATION_CODE" > "$here/out/license.env")
+fi
+
+fail() {
+  echo "::error::$1" >&2
+  "${compose[@]}" ps -a >&2
+  "${compose[@]}" logs --tail 60 meteroid-api meteroid-worker metering-api >&2
+  exit 1
+}
+
+"${compose[@]}" up -d --quiet-pull >&2
+for _ in $(seq 300); do
+  [ -s "$here/out/bootstrap.env" ] && curl -fsS -o /dev/null "$base/api/v2/me" \
+    -H "Authorization: Bearer $(sed -n 's/^METEROID_API_KEY=//p' "$here/out/bootstrap.env")" && break
+  sleep 2
+done
+key="$(sed -n 's/^METEROID_API_KEY=//p' "$here/out/bootstrap.env" 2>/dev/null || true)"
+[ -n "$key" ] || fail "the API wrote no key to out/bootstrap.env in 10 minutes"
+curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" \
+  || fail "the API doesn't answer $base/api/v2/me with its bootstrap key"
+
+# Metering creates its ClickHouse tables on start; usage reads fail until it serves.
+for _ in $(seq 150); do
+  [ "$("${compose[@]}" ps --format '{{.State}}' metering-api meteroid-worker | sort -u)" = running ] && break
+  sleep 2
+done
+[ "$("${compose[@]}" ps --format '{{.State}}' metering-api meteroid-worker | sort -u)" = running ] \
+  || fail "metering-api or meteroid-worker isn't running"
+
+if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then
+  status="$(curl -sS -o "$here/out/test_clock.json" -w '%{http_code}' "$base/api/v2/test_clock" \
+    -H "Authorization: Bearer $key")"
+  [ "$status" = 200 ] || fail "GET /api/v2/test_clock answered $status: $(cat "$here/out/test_clock.json")"
+  echo "test clock: $(cat "$here/out/test_clock.json")" >&2
+fi
+
+month="$(date -u +%Y-%m-01)"
+cat <<EOF
+METEROID_BASE_URL=$base
+METEROID_API_KEY=$key
+METEROID_TEST_BASE_URL=$base
+METEROID_TEST_API_KEY=$key
+METEROID_TEST_INPUT_API_KEY=$key
+METEROID_TEST_INPUT_TODAY=$(date -u +%F)
+METEROID_TEST_INPUT_TOMORROW=$(date -u -d tomorrow +%F)
+METEROID_TEST_INPUT_MONTHS_AGO_1=$(date -u -d "$month -1 month" +%F)
+METEROID_TEST_INPUT_MONTHS_AGO_2=$(date -u -d "$month -2 months" +%F)
+EOF
