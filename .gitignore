@@ -2,3 +2,4 @@ scenarios/testing.openapi.json
 scenarios/stack/out/
 # Working notes, kept out of the public repository.
 scenarios/tasks/
+scenarios/FINDINGS.md

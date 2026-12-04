@@ -95,7 +95,7 @@ sandbox tenant) for `run.sh` yourself.
 | `15-dev-platform` | developer platform (GitHub, CircleCI) | free limits with grace, upgrade, plans per workspace, overrides |
 | `16-test-clock` | any (test instance only) | usage invoiced at period end, renewal, trial converting, cancellation taking effect, credit lapsing |
 
-Workflows ending in `-licensed` need an Enterprise license. What fails and why: `FINDINGS.md`.
+Workflows ending in `-licensed` need an Enterprise license: without one they fail with 403 `feature_not_available`.
 
 ## Runner limits (Redocly Respect)
 
