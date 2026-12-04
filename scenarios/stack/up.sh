@@ -67,7 +67,19 @@ if [ -s "$here/out/license.env" ]; then
   done
   [ -n "$outcome" ] || outcome="LICENSE_ACTIVATION_CODE not redeemed in 3 minutes: $("${compose[@]}" logs --no-color meteroid-worker 2>&1 | grep -oE 'LICENSE_ACTIVATION_CODE could not be redeemed yet.*' | tail -1 || true)"
   case "$outcome" in
-    "Instance activated"*) echo "license: activated" >&2 ;;
+    "Instance activated"*)
+      echo "license: activated" >&2
+      # The API loads the stored license on its own (every 10 s while it has none): wait for it,
+      # or the first licensed calls and the clock check below are refused.
+      loaded=
+      for _ in $(seq 30); do
+        "${compose[@]}" logs --no-color meteroid-api 2>&1 | grep 'The instance license is valid again' >/dev/null && loaded=1 && break
+        sleep 2
+      done
+      if [ -n "$loaded" ]; then echo "license: loaded by the API" >&2
+      elif [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then fail "the API didn't load the license in 60 s"
+      else echo "::warning::the API didn't load the license in 60 s" >&2; fi
+      ;;
     # The clock needs the license; the other workflows run unlicensed (the `-licensed` ones fail).
     *) if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then fail "$outcome"; else echo "::warning::$outcome" >&2; fi ;;
   esac
