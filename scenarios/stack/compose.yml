@@ -100,12 +100,22 @@ services:
     image: mirror.gcr.io/library/redis:8-alpine
     logging: *logging
 
+  # The named volume is created owned by root; the Meteroid images run as a non-root user, so
+  # without this the worker can't store invoice PDFs (and the test clock waits on each one).
+  object-store-init:
+    image: mirror.gcr.io/library/redis:8-alpine
+    entrypoint: [chmod, "777", /data/object-store]
+    volumes: [object-store:/data/object-store]
+    restart: "no"
+    logging: *logging
+
   meteroid-api:
     image: ghcr.io/meteroid-oss/meteroid-api:${METEROID_VERSION:-tip}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
       topics: { condition: service_completed_successfully }
+      object-store-init: { condition: service_completed_successfully }
     ports: ["${METEROID_PORT:-8084}:8084"]
     environment:
       <<: *meteroid
