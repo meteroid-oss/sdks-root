@@ -25,7 +25,7 @@ components:
 workflows:
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-catalog-price-rise
-    summary: >
+    summary: >-
       Pro sold monthly or annually; its seat price rises in a new version, existing customers stay
       on the old price until they are moved.
     inputs: { $ref: "#/components/inputs/run" }
@@ -196,7 +196,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-free-to-pro
-    summary: >
+    summary: >-
       A team starts on Free (90 days of history, no guests) and upgrades to Pro with 3 seats, which
       unlocks unlimited history and 10 guests at once.
     inputs: { $ref: "#/components/inputs/run" }
@@ -369,7 +369,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-business-trial
-    summary: >
+    summary: >-
       Business comes with a 14-day trial (the plan's own offer); the trial gives its limits, is
       extended by a week, then ended early by the customer, which bills the first month.
     inputs: { $ref: "#/components/inputs/run" }
@@ -489,7 +489,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-trial-estimates
-    summary: >
+    summary: >-
       What a trialing customer is shown before paying: the first charge estimated on the
       subscription, and the preview of ending the trial today. Both must price the seats held.
     inputs: { $ref: "#/components/inputs/run" }
@@ -703,7 +703,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-annual-switch
-    summary: >
+    summary: >-
       A monthly Pro team switches to annual billing: the month just paid is credited back and the
       year billed at the annual price.
     inputs: { $ref: "#/components/inputs/run" }
@@ -823,7 +823,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-security-add-on
-    summary: >
+    summary: >-
       A Business team bought with a 25% launch coupon later adds the enterprise-security add-on,
       which turns SSO and the audit log on.
     inputs: { $ref: "#/components/inputs/run" }
@@ -1006,7 +1006,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: collab-downgrade-revoked
-    summary: >
+    summary: >-
       A Business team schedules a downgrade to Pro at the period's end (it would lose the security
       add-on), then changes its mind and withdraws it.
     inputs: { $ref: "#/components/inputs/run" }

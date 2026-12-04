@@ -45,12 +45,10 @@ curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" \
   || fail "the API doesn't answer $base/api/v2/me with its bootstrap key"
 
 # Metering creates its ClickHouse tables on start; usage reads fail until it serves.
-for _ in $(seq 150); do
-  [ "$("${compose[@]}" ps --format '{{.State}}' metering-api meteroid-worker | sort -u)" = running ] && break
-  sleep 2
-done
-[ "$("${compose[@]}" ps --format '{{.State}}' metering-api meteroid-worker | sort -u)" = running ] \
-  || fail "metering-api or meteroid-worker isn't running"
+healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q metering-api)" 2>/dev/null)" = healthy ]; }
+for _ in $(seq 150); do healthy && break; sleep 2; done
+healthy || fail "metering-api isn't healthy"
+[ "$("${compose[@]}" ps --format '{{.State}}' meteroid-worker)" = running ] || fail "meteroid-worker isn't running"
 
 if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then
   status="$(curl -sS -o "$here/out/test_clock.json" -w '%{http_code}' "$base/api/v2/test_clock" \

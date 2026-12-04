@@ -33,7 +33,7 @@ components:
 workflows:
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-feature-gating
-    summary: >
+    summary: >-
       Starter has no automation and 1,000 contacts; the app checks before each use. Upgrading to
       Professional unlocks automation and 2,000 contacts, not Enterprise's custom objects.
     inputs: { $ref: "#/components/inputs/run" }
@@ -243,7 +243,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-seat-minimums
-    summary: >
+    summary: >-
       Professional is sold for 3 seats or more: seats are added above the minimum, never removed
       below it, and a subscription for fewer is refused.
     inputs: { $ref: "#/components/inputs/run" }
@@ -368,7 +368,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-negotiated-contract
-    summary: >
+    summary: >-
       A customer signed two months ago at a negotiated seat price; every period since bills it,
       new seats take it, and a lower price agreed for the renewal is scheduled.
     inputs: { $ref: "#/components/inputs/back-billed" }
@@ -513,7 +513,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-contact-packs
-    summary: >
+    summary: >-
       Contact packs of 1,000 bought several at a time, each raising the contact limit; more packs
       are bought mid-period as the database grows.
     inputs: { $ref: "#/components/inputs/run" }
@@ -678,7 +678,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-upgrade-keeps-deal
-    summary: >
+    summary: >-
       A Professional customer with a negotiated seat price and contact packs upgrades to
       Enterprise: the packs stay, and the seats keep their negotiated price on the new plan.
     inputs: { $ref: "#/components/inputs/run" }
@@ -879,7 +879,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-entitlement-overrides
-    summary: >
+    summary: >-
       A Starter customer piloting automation gets it by an override, and a larger contact limit
       for a data migration; the pilot ends when the override is deleted.
     inputs: { $ref: "#/components/inputs/run" }
@@ -1016,7 +1016,7 @@ workflows:
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: crm-quote
-    summary: >
+    summary: >-
       A sales rep quotes Professional at a negotiated seat price with contact packs, revises the
       seat count, sends it for signature, then replaces it by a copy.
     inputs: { $ref: "#/components/inputs/run" }

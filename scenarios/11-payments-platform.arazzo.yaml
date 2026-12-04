@@ -26,7 +26,7 @@ components:
 
 workflows:
   - workflowId: processing-fees-backbilled
-    summary: >
+    summary: >-
       A merchant on 2.9% + 30¢, onboarded with its last months of payments: the month of payments is
       invoiced, paid by wire, and its invoice checked line by line.
     inputs: { $ref: "#/components/inputs/run" }
@@ -188,7 +188,7 @@ workflows:
           - condition: $response.body#/lines/1/amount == 90
 
   - workflowId: negotiated-rates
-    summary: >
+    summary: >-
       A large merchant signs at 2.2% + 15¢ on the public plan: its subscription overrides both
       prices, and its back-billed month is invoiced at them.
     inputs: { $ref: "#/components/inputs/run" }
@@ -337,7 +337,7 @@ workflows:
           - condition: $response.body#/lines/1/amount == 30
 
   - workflowId: volume-tiers
-    summary: >
+    summary: >-
       The Scale plan prices the whole month's volume at the rate of the tier it reaches: 2.9% below
       10,000, 2.5% from 10,000, 2.0% from 100,000, plus 30¢ a transaction. This month's payments so
       far are priced on the upcoming invoice.
@@ -467,7 +467,7 @@ workflows:
           - condition: $response.body#/lines/1/amount == 60
 
   - workflowId: disputed-fee-credit-note
-    summary: >
+    summary: >-
       Invoicing as a product: 0.4% of the volume a merchant invoices through the platform. An
       invoice the merchant later cancelled was counted; the merchant disputes its fee, and the
       platform cancels that part of the debt with a credit note before the rest is paid.
@@ -623,7 +623,7 @@ workflows:
           - condition: $response.body#/amount_paid == 8000
 
   - workflowId: hardware-invoice-paid
-    summary: >
+    summary: >-
       Card readers and onboarding billed on an invoice written by hand: drafted, issued, paid half
       by a first wire, then marked paid when the rest arrives.
     inputs: { $ref: "#/components/inputs/run" }
@@ -721,7 +721,7 @@ workflows:
           - condition: $response.body#/data/0/total == 69470
 
   - workflowId: void-mistaken-invoice
-    summary: >
+    summary: >-
       Chargeback fees invoiced to the wrong merchant are voided: the invoice collects nothing more,
       and neither a payment nor a credit note is taken on it.
     inputs: { $ref: "#/components/inputs/run" }
@@ -784,7 +784,7 @@ workflows:
           - condition: $response.body#/code == "invoice_not_finalized"
 
   - workflowId: negotiated-rate-estimate-licensed
-    summary: >
+    summary: >-
       Before a large payment, the platform asks what fee it would add at the merchant's negotiated
       rate (usage costs: needs the organization's plan).
     inputs: { $ref: "#/components/inputs/run" }

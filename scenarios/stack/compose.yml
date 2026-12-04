@@ -71,7 +71,7 @@ services:
       # The deploy compose's: a one-node `meteroid` cluster with an embedded Keeper.
       - ./clickhouse/config.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/named-collections.xml:ro
-    healthcheck: { test: "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1", interval: 2s, retries: 90 }
+    healthcheck: { test: "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1", interval: 2s, retries: 150 }
     logging: *logging
 
   redpanda:
@@ -129,6 +129,7 @@ services:
     image: ghcr.io/meteroid-oss/meteroid-worker:${METEROID_VERSION:-tip}
     depends_on: { meteroid-api: { condition: service_healthy } }
     environment: *meteroid
+    restart: on-failure
     volumes: [object-store:/data/object-store]
     logging: *logging
 
@@ -139,6 +140,13 @@ services:
       topics: { condition: service_completed_successfully }
       meteroid-api: { condition: service_healthy }
     environment: *meteroid
+    # ClickHouse's entrypoint runs a temporary server to create the database, so it can answer its
+    # healthcheck before the real one listens: metering's migrations then retry.
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "/bin/grpc_health_probe", "-addr=:50062"]
+      interval: 2s
+      retries: 150
     logging: *logging
 
 volumes:

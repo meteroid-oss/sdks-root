@@ -27,7 +27,7 @@ components:
 
 workflows:
   - workflowId: sms-by-country-backbilled
-    summary: >
+    summary: >-
       SMS priced by destination: 0.79¢ a segment to the US, 4¢ to the UK, 7.5¢ to France, 10¢
       anywhere else. A developer's traffic of two months ago is invoiced at each country's rate.
     inputs: { $ref: "#/components/inputs/run" }
@@ -171,7 +171,7 @@ workflows:
           - condition: $response.body#/amount_due == 19900
 
   - workflowId: us-volume-discount
-    summary: >
+    summary: >-
       Domestic SMS gets cheaper with volume, each segment at the price of the band it falls in:
       0.79¢ for the first 150,000, 0.77¢ up to 300,000, 0.75¢ beyond. Only US traffic counts.
     inputs: { $ref: "#/components/inputs/run" }
@@ -280,7 +280,7 @@ workflows:
           - { name: wait-for-usage-cache, type: retry, retryAfter: 3, retryLimit: 15 }
 
   - workflowId: prepaid-balance
-    summary: >
+    summary: >-
       A developer prepays: credit bought on an invoice it pays by wire, and a bank transfer
       recorded as paid credit. This month's traffic draws on the balance, which the next invoice
       is paid from.
@@ -452,7 +452,7 @@ workflows:
           - condition: $response.body#/credits/0/amount == 9900
 
   - workflowId: usage-corrections
-    summary: >
+    summary: >-
       Traffic reported wrong is corrected before it is billed: a test burst voided, a rollup
       amended. Traffic of an invoiced month can no longer change.
     inputs: { $ref: "#/components/inputs/run" }
@@ -621,7 +621,7 @@ workflows:
           - condition: $response.body#/code == "conflict"
 
   - workflowId: billing-webhooks
-    summary: >
+    summary: >-
       The developer's billing system subscribes an endpoint to invoices and wallet alerts, keeps
       its signing secret, rotates it, sends itself a test event, and retires the endpoint.
     inputs: { $ref: "#/components/inputs/run" }
@@ -714,7 +714,7 @@ workflows:
           - condition: $response.body#/code == "not_found"
 
   - workflowId: usage-events-licensed
-    summary: >
+    summary: >-
       The developer's dashboard lists the rollups behind its usage, each with its cost (usage
       costs: needs the organization's plan).
     inputs: { $ref: "#/components/inputs/run" }
