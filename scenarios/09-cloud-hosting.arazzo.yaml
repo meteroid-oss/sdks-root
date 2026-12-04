@@ -410,7 +410,8 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/mrr/amount == 6000
-          # On its free level the charge is not under `levels` (it reads as an allowance), so it is not asserted.
+          # Subscribed on its free level, the charge is under `levels` too.
+          - condition: $response.body#/levels/cloud_functions == "1000000"
 
       # Nothing used yet: the upcoming invoice is next month's members only, 3 × 20 = 60.
       - stepId: upcoming-before-usage
@@ -566,7 +567,8 @@ workflows:
             invoicing: { charge_automatically: false }
         successCriteria:
           - condition: $statusCode == 201
-          # On its free level the charge is not under `levels` (it reads as an allowance), so it is not asserted.
+          # Subscribed on its free level, the charge is under `levels` too.
+          - condition: $response.body#/levels/cloud_functions == "1000000"
           - condition: $response.body#/mrr/amount == 4000
         outputs:
           id: $response.body#/id

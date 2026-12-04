@@ -440,7 +440,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The add-on's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The add-on's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -784,7 +784,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "No offer to accept, it is no longer available, or the session is complete. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "No offer to accept, it is no longer available, or the session is complete. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -871,7 +871,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The session is complete. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The session is complete. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -968,7 +968,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The session is complete. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The session is complete. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -1322,7 +1322,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Completed, expired or cancelled already. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Completed, expired or cancelled already. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -1404,7 +1404,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The checkout is not waiting for the customer, or its customer does not pay by card on the test gateway (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The checkout is not waiting for the customer, or its customer does not pay by card on the test gateway (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -1544,14 +1544,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/CreatedConnectedAccount"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/CreatedConnectedAccount"
                 }
               }
             },
@@ -1579,7 +1572,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "An account is pending for this email. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "An account is pending for this email. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -1781,14 +1774,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/OnboardingLink"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/OnboardingLink"
                 }
               }
             },
@@ -2093,7 +2079,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live coupon holds the code. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live coupon holds the code. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -2701,7 +2687,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live coupon holds its code. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live coupon holds its code. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -2926,7 +2912,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The invoice's state refuses it: not finalized (`invoice_not_finalized`), or a payment of it in progress. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The invoice's state refuses it: not finalized (`invoice_not_finalized`), or a payment of it in progress. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -3637,7 +3623,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live feature counts from the unit: archive it first. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live feature counts from the unit: archive it first. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -3887,7 +3873,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live definition of the entity type holds the key. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live definition of the entity type holds the key. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -4219,7 +4205,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live definition of the entity type holds the key. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live definition of the entity type holds the key. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -4509,7 +4495,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The external id names another customer (`code_taken`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The external id names another customer (`code_taken`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -4925,7 +4911,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The customer has live subscriptions (`customer_has_live_subscriptions`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The customer has live subscriptions (`customer_has_live_subscriptions`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -5602,7 +5588,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "`already_exists`: an open override has the same feature, level, resource and condition. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "`already_exists`: an open override has the same feature, level, resource and condition. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -6845,7 +6831,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "`stale_set`: a set older than the operations kept. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "`stale_set`: a set older than the operations kept. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -7311,14 +7297,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PortalToken"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PortalToken"
                 }
               }
             },
@@ -8131,7 +8110,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live limit in that currency set by the same party exists. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live limit in that currency set by the same party exists. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -8509,7 +8488,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live limit in the same currency set by the same party exists (`already_exists`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live limit in the same currency set by the same party exists (`already_exists`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -8631,7 +8610,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The same top-up is being retried concurrently (`conflict`): retry. Or the credit unit cannot be sold yet (`conflict` at `/credit_unit`): it has no `product`, or it is archived. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The same top-up is being retried concurrently (`conflict`): retry. Or the credit unit cannot be sold yet (`conflict` at `/credit_unit`): it has no `product`, or it is archived. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -10024,7 +10003,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The event or its new timestamp is in an invoiced period. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The event or its new timestamp is in an invoiced period. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -10108,7 +10087,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The event is in an invoiced period. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The event is in an invoiced period. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -10843,7 +10822,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The feature is archived. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The feature is archived. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -10925,7 +10904,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The feature is archived. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The feature is archived. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -11007,7 +10986,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A live feature holds its code, or several archived features had it. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A live feature holds its code, or several archived features had it. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -11457,7 +11436,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Created as a draft, but not issued: see `detail`. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Created as a draft, but not issued: see `detail`. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -11977,7 +11956,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Not a draft that can be issued. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Not a draft that can be issued. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -12218,7 +12197,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Not an issued invoice (`invoice_not_finalized`: a draft or a void one), or the key was used for another payment. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Not an issued invoice (`invoice_not_finalized`: a draft or a void one), or the key was used for another payment. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -12381,7 +12360,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Not an issued invoice (`invoice_not_finalized`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Not an issued invoice (`invoice_not_finalized`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -12683,7 +12662,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Not an issued invoice (`invoice_not_finalized`: a draft or a void one), or the key was used for another payment. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Not an issued invoice (`invoice_not_finalized`: a draft or a void one), or the key was used for another payment. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -12923,7 +12902,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The key was used for another reversal. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The key was used for another reversal. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -13153,7 +13132,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Not a draft that can be refreshed (`invoice_not_draft`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Not a draft that can be refreshed (`invoice_not_draft`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -13317,7 +13296,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Not an issued invoice (`invoice_not_finalized`), or paid or being paid. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Not an issued invoice (`invoice_not_finalized`), or paid or being paid. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -13734,14 +13713,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/IssuedLicenseResponse"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/IssuedLicenseResponse"
                 }
               }
             },
@@ -13773,7 +13745,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription does not entitle its customer to a license. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription does not entitle its customer to a license. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -13992,14 +13964,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/OfflineLicense"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/OfflineLicense"
                 }
               }
             },
@@ -14030,7 +13995,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The license is revoked or ephemeral, or its subscription is not active. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The license is revoked or ephemeral, or its subscription is not active. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -14701,7 +14666,7 @@
           "Credentials"
         ],
         "summary": "Get the calling credentials",
-        "description": "What the key of the request is: its tenant (environment and currency), its organization and\nthe key itself (never its secret). A first call to check a key works; a restricted key reads it\ntoo.",
+        "description": "What the key of the request is: its tenant (environment and currency), its organization and\nthe key itself (never its secret), and the instance serving it (edition and license). A first\ncall to check a key works; a restricted key reads it too.",
         "operationId": "get_me",
         "responses": {
           "200": {
@@ -14728,6 +14693,22 @@
                     "id": "tkn_7Yu3iO1pA5sD9fG2hJ4kLz",
                     "name": "Billing backend",
                     "created_at": "2026-11-20T09:12:44.000Z"
+                  },
+                  "instance": {
+                    "edition": "enterprise",
+                    "license": {
+                      "condition": "licensed",
+                      "id": "lic_4Hq8sWm2nTz6",
+                      "expires_at": "2027-11-20T00:00:00.000Z",
+                      "ephemeral": false,
+                      "non_production": false,
+                      "suspended_by_production_tenant": false,
+                      "grants_all": false,
+                      "entitlements": [
+                        "multi_organization",
+                        "minimum_commitments"
+                      ]
+                    }
                   }
                 }
               }
@@ -15176,7 +15157,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The metric's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The metric's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -15478,14 +15459,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/CreatedOAuthApp"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/CreatedOAuthApp"
                 }
               }
             },
@@ -15704,14 +15678,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/OAuthAppSecret"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/OAuthAppSecret"
                 }
               }
             },
@@ -17864,7 +17831,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The plan's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The plan's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -18467,7 +18434,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The plan has no draft. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The plan has no draft. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -19847,7 +19814,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The product's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The product's state refuses it. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -20419,7 +20386,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The quote is not pending (a draft is sent first) or it has expired (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The quote is not pending (a draft is sent first) or it has expired (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -20515,7 +20482,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The quote is neither a draft nor pending (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The quote is neither a draft nor pending (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -20597,7 +20564,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The quote is not accepted, or it has converted already (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The quote is not accepted, or it has converted already (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -20685,7 +20652,7 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "The quote has a schedule (phases or a term), not in the plan (`feature_not_available`)"
+            "description": "The quote holds content not in the plan, as creating it would refuse (`feature_not_available`)"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey"
@@ -20787,7 +20754,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The quote is neither a draft nor pending, or it needs an approval (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The quote is neither a draft nor pending, or it needs an approval (`conflict`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -20934,7 +20901,7 @@
         },
         "responses": {
           "201": {
-            "description": "Created, without rates",
+            "description": "Created, with no rates yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -21663,7 +21630,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "`code_taken` at `/code` or at `/keys`. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "`code_taken` at `/code` or at `/keys`. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey"
@@ -22526,7 +22493,8 @@
                       },
                       "custom_properties": {},
                       "created_at": "2026-11-25T23:51:25.750Z",
-                      "updated_at": "2026-11-25T23:51:25.822Z"
+                      "updated_at": "2026-11-25T23:51:25.822Z",
+                      "grants": []
                     }
                   ],
                   "next_cursor": null,
@@ -22841,7 +22809,10 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-25T23:51:25.822Z"
+                  "updated_at": "2026-11-25T23:51:25.822Z",
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -22873,7 +22844,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The external id is taken (`code_taken`), or the plan version is not published (`plan_not_published`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The external id is taken (`code_taken`), or the plan version is not published (`plan_not_published`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -23066,7 +23037,11 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-25T23:51:25.822Z"
+                  "updated_at": "2026-11-25T23:51:25.822Z",
+                  "grants": [],
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -23286,7 +23261,11 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-25T23:51:25.907Z"
+                  "updated_at": "2026-11-25T23:51:25.907Z",
+                  "grants": [],
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -23395,7 +23374,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription is not activated manually (one activated `on_checkout` starts once its checkout is paid; on the test gateway, `POST /api/v2/checkout-sessions/{id}/complete` pays it), or is already active. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription is not activated manually (one activated `on_checkout` starts once its checkout is paid; on the test gateway, `POST /api/v2/checkout-sessions/{id}/complete` pays it), or is already active. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -23656,7 +23635,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.515Z"
+                    "updated_at": "2026-11-25T23:51:26.515Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -23687,7 +23670,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription's state refuses the change. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription's state refuses the change. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -24065,7 +24048,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.308Z"
+                    "updated_at": "2026-11-25T23:51:26.308Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -24353,7 +24340,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.844Z"
+                    "updated_at": "2026-11-25T23:51:26.844Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -24384,7 +24375,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription has ended (`subscription_ended`), or a customer's request would move the cancellation the account manager scheduled. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription has ended (`subscription_ended`), or a customer's request would move the cancellation the account manager scheduled. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -24650,7 +24641,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.698Z"
+                    "updated_at": "2026-11-25T23:51:26.698Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -24907,7 +24902,11 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-25T23:51:26.936Z"
+                  "updated_at": "2026-11-25T23:51:26.936Z",
+                  "grants": [],
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -24937,7 +24936,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "No cancellation is scheduled. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "No cancellation is scheduled. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -25019,7 +25018,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription cannot be cancelled. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription cannot be cancelled. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -25280,7 +25279,10 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-28T10:15:00.000Z"
+                  "updated_at": "2026-11-28T10:15:00.000Z",
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -25311,7 +25313,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A cancellation or a plan change is pending. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A cancellation or a plan change is pending. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -25569,7 +25571,10 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-28T10:15:00.000Z"
+                  "updated_at": "2026-11-28T10:15:00.000Z",
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -26009,7 +26014,10 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-28T10:15:00.000Z"
+                  "updated_at": "2026-11-28T10:15:00.000Z",
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -26266,7 +26274,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.308Z"
+                    "updated_at": "2026-11-25T23:51:26.308Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -26298,7 +26310,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Another change is scheduled (`subscription_change_pending`). Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Another change is scheduled (`subscription_change_pending`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -26621,7 +26633,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.090Z"
+                    "updated_at": "2026-11-25T23:51:26.090Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -26913,7 +26929,10 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-28T10:15:00.000Z"
+                  "updated_at": "2026-11-28T10:15:00.000Z",
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -26944,7 +26963,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "A cancellation or a plan change is pending. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "A cancellation or a plan change is pending. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -27129,7 +27148,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "An opt-out after the notice cutoff without `waive_notice`. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "An opt-out after the notice cutoff without `waive_notice`. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -27490,7 +27509,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.698Z"
+                    "updated_at": "2026-11-25T23:51:26.698Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -27521,7 +27544,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription's state refuses the change: another change is pending (`subscription_change_pending`), the plan version is not published (`plan_not_published`)…. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription's state refuses the change: another change is pending (`subscription_change_pending`), the plan version is not published (`plan_not_published`)…. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -27866,7 +27889,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.515Z"
+                    "updated_at": "2026-11-25T23:51:26.515Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -28186,7 +28213,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:26.090Z"
+                    "updated_at": "2026-11-25T23:51:26.090Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -28218,7 +28249,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription's state refuses the change. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The subscription's state refuses the change. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -28468,7 +28499,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-25T23:51:25.907Z"
+                    "updated_at": "2026-11-25T23:51:25.907Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -28858,7 +28893,11 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-28T09:14:02.530Z"
+                  "updated_at": "2026-11-28T09:14:02.530Z",
+                  "grants": [],
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -29167,7 +29206,11 @@
                     },
                     "custom_properties": {},
                     "created_at": "2026-11-25T23:51:25.750Z",
-                    "updated_at": "2026-11-28T09:12:40.118Z"
+                    "updated_at": "2026-11-28T09:12:40.118Z",
+                    "grants": [],
+                    "entitlement_overrides": [],
+                    "warnings": [],
+                    "metrics_not_attributed": []
                   }
                 }
               }
@@ -29413,7 +29456,11 @@
                   },
                   "custom_properties": {},
                   "created_at": "2026-11-25T23:51:25.750Z",
-                  "updated_at": "2026-11-28T09:12:40.118Z"
+                  "updated_at": "2026-11-28T09:12:40.118Z",
+                  "grants": [],
+                  "entitlement_overrides": [],
+                  "warnings": [],
+                  "metrics_not_attributed": []
                 }
               }
             },
@@ -29975,6 +30022,101 @@
         }
       }
     },
+    "/api/v2/test_cards": {
+      "post": {
+        "tags": [
+          "Test clock"
+        ],
+        "summary": "Saves a test card for a customer",
+        "description": "Plan feature.\n\nA card on the test gateway, as the portal saves one, so a test without a browser can pay\nwith it or turn on an automatic top-up. Only on an instance running a test clock, for a\ncustomer whose invoicing entity takes cards on the test gateway.",
+        "operationId": "create_test_card",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTestCard"
+              },
+              "example": {
+                "customer": "spotify",
+                "outcome": "succeeds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentMethod"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "The instance runs no test clock"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundWithKey",
+            "description": "No such customer"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictWithKey",
+            "description": "The customer's invoicing entity takes no cards on the test gateway. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-internal": true,
+        "x-meteroid-edition": "enterprise",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "x-idempotency": "optional"
+      }
+    },
     "/api/v2/test_clock": {
       "get": {
         "tags": [
@@ -30112,7 +30254,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Another advance is in progress. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Another advance is in progress. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -30362,7 +30504,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The endpoint is disabled, or the delivery is being sent. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The endpoint is disabled, or the delivery is being sent. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -30502,7 +30644,7 @@
           "Webhooks"
         ],
         "summary": "Create a webhook endpoint",
-        "description": "Answers the endpoint with its signing secret. A retry under the same `Idempotency-Key` does\nnot create another, and does not answer the secret again: read it with `GET …/secret`. Its\n`api_version` is the request's `Meteroid-Version`, or the latest version when the request\nsends none: its payloads keep that shape until it is changed.",
+        "description": "Answers the endpoint with its signing secret. A retry under the same `Idempotency-Key` does\nnot create another, and answers `409 idempotency_response_not_kept` naming it, never the\nsecret again: read it with `GET …/secret`. Its\n`api_version` is the request's `Meteroid-Version`, or the latest version when the request\nsends none: its payloads keep that shape until it is changed.",
         "operationId": "create_webhook_endpoint",
         "requestBody": {
           "content": {
@@ -30537,14 +30679,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/CreatedWebhookEndpoint"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/CreatedWebhookEndpoint"
                 },
                 "example": {
                   "id": "whe_6k10a5KlVnnwe6HPvGUX8v",
@@ -30597,7 +30732,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The tenant has the most endpoints it may have. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The tenant has the most endpoints it may have. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -31095,14 +31230,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/WebhookSecret"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IdempotentReplayMarker"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/WebhookSecret"
                 },
                 "example": {
                   "secret": "whsec_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
@@ -31135,7 +31263,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Rotated 10 times in 24 hours, each secret still signing. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "Rotated 10 times in 24 hours, each secret still signing. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -31288,7 +31416,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The endpoint is disabled. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header."
+            "description": "The endpoint is disabled. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/IdempotencyKeyReused"
@@ -38032,6 +38160,27 @@
         },
         "additionalProperties": false
       },
+      "CreateTestCard": {
+        "type": "object",
+        "required": [
+          "customer"
+        ],
+        "properties": {
+          "customer": {
+            "type": "string",
+            "description": "The customer, by id or external id."
+          },
+          "default": {
+            "type": "boolean",
+            "description": "Made the customer's default payment method: what an invoice or an automatic top-up\nnaming none is charged with.",
+            "default": true
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TestCardOutcome"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateTopUp": {
         "type": "object",
         "description": "Credit sold to the customer, charged or invoiced. It is paid credit that pays any charge.",
@@ -41279,6 +41428,20 @@
           "failed"
         ]
       },
+      "Edition": {
+        "type": "string",
+        "description": "The software serving the API.",
+        "enum": [
+          "oss",
+          "enterprise",
+          "cloud"
+        ],
+        "x-extensible-enum": [
+          "oss",
+          "enterprise",
+          "cloud"
+        ]
+      },
       "ElectronicAddress": {
         "type": "object",
         "description": "BT-34 / BT-49 — where a party receives e-invoices.",
@@ -43343,45 +43506,6 @@
           "month"
         ]
       },
-      "IdempotentReplay": {
-        "type": "string",
-        "description": "What a marker says of the first response: it was not kept.",
-        "enum": [
-          "response_not_kept"
-        ],
-        "x-extensible-enum": [
-          "response_not_kept"
-        ]
-      },
-      "IdempotentReplayMarker": {
-        "type": "object",
-        "description": "What a retry with an `Idempotency-Key` replays when the first response was not kept (larger\nthan 512 KB, or holding a secret): its write was made and never runs again; read the resource\nfor its result, by `id` when the first response named one.",
-        "required": [
-          "idempotent_replay",
-          "status",
-          "detail"
-        ],
-        "properties": {
-          "detail": {
-            "type": "string",
-            "description": "Why the response was not kept, and how to read the result, for a person to read."
-          },
-          "id": {
-            "type": "string",
-            "description": "The `id` of the first response, when it was a JSON object with one: the resource the\nwrite created or changed."
-          },
-          "idempotent_replay": {
-            "$ref": "#/components/schemas/IdempotentReplay",
-            "description": "`response_not_kept`: what tells a marker from the response it stands for."
-          },
-          "status": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The first response's status, which the replay answers with too.",
-            "minimum": 0
-          }
-        }
-      },
       "IncludedBy": {
         "type": "string",
         "description": "Which subscriptions include a feature: the customer's (its value holds for the whole\ncustomer), or only its resources' (it is answered per resource: name one).",
@@ -45163,6 +45287,24 @@
           }
         }
       },
+      "LicenseCondition": {
+        "type": "string",
+        "description": "Where a license stands on the process that answered.",
+        "enum": [
+          "licensed",
+          "unlicensed",
+          "expired",
+          "withdrawn",
+          "rejected"
+        ],
+        "x-extensible-enum": [
+          "licensed",
+          "unlicensed",
+          "expired",
+          "withdrawn",
+          "rejected"
+        ]
+      },
       "LicenseDelivery": {
         "type": "string",
         "description": "How a license reaches its installation: `online`, activated once with a one-time code then\nrefreshed by the installation; `offline`, signed at once for an air-gapped installation, never\nrefreshed; `ephemeral`, a reusable code for CI and other short-lived installations, each\nactivation getting a license of `ephemeral_hours`.",
@@ -45648,9 +45790,13 @@
         "required": [
           "tenant",
           "organization",
-          "key"
+          "key",
+          "instance"
         ],
         "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/MeInstance"
+          },
           "key": {
             "$ref": "#/components/schemas/MeKey"
           },
@@ -45659,6 +45805,22 @@
           },
           "tenant": {
             "$ref": "#/components/schemas/MeTenant"
+          }
+        }
+      },
+      "MeInstance": {
+        "type": "object",
+        "description": "The instance serving the API.",
+        "required": [
+          "edition"
+        ],
+        "properties": {
+          "edition": {
+            "$ref": "#/components/schemas/Edition"
+          },
+          "license": {
+            "description": "A self-hosted Enterprise instance's license; absent in the other editions.",
+            "$ref": "#/components/schemas/MeLicense"
           }
         }
       },
@@ -45697,6 +45859,54 @@
         "x-extensible-enum": [
           "secret_key"
         ]
+      },
+      "MeLicense": {
+        "type": "object",
+        "description": "The instance's license as the process that answered holds it: a license stored by another\nprocess reaches every process within seconds, so a test harness polls it here.",
+        "required": [
+          "condition",
+          "ephemeral",
+          "non_production",
+          "suspended_by_production_tenant",
+          "grants_all",
+          "entitlements"
+        ],
+        "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/LicenseCondition"
+          },
+          "entitlements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The codes of the features it enables."
+          },
+          "ephemeral": {
+            "type": "boolean",
+            "description": "Signed for one activation of a reusable code, for a few hours, never renewed."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "grants_all": {
+            "type": "boolean",
+            "description": "Signed before entitlements: it grants every feature, listed or not."
+          },
+          "id": {
+            "type": "string",
+            "description": "The license's id, while licensed."
+          },
+          "non_production": {
+            "type": "boolean",
+            "description": "For dev and staging use only: no Production tenant."
+          },
+          "suspended_by_production_tenant": {
+            "type": "boolean",
+            "description": "A non-production license grants nothing while a Production tenant exists."
+          }
+        }
       },
       "MeOrganization": {
         "type": "object",
@@ -50344,7 +50554,7 @@
           },
           "id": {
             "type": "string",
-            "description": "With `written_not_read_back`: the resource the write made or changed, when it named one."
+            "description": "With `written_not_read_back` or `idempotency_response_not_kept`: the resource the write\nmade or changed, when it named one."
           },
           "request_id": {
             "type": "string",
@@ -50368,7 +50578,7 @@
       },
       "ProblemCode": {
         "type": "string",
-        "description": "What went wrong. New codes may be added without a new `Meteroid-Version`: read a code you do\nnot know by its HTTP status.\n\n- `invalid_request`: 400. The request could not be read: malformed JSON, a wrong type, an unknown parameter value.\n- `validation_failed`: 422. The request was read but a field or parameter is refused: see `errors`.\n- `not_expressible`: 422. The model cannot express what was asked (a flat price on seats, arrears seats…); `errors` names the field.\n- `not_found`: 404. The resource, or one the request names, does not exist.\n- `code_taken`: 409. The `code` or `external_id` is used by another resource of the same kind.\n- `already_exists`: 409. The resource already exists.\n- `conflict`: 409. The resource's state refuses the change: read `detail`.\n- `invoice_not_draft`: 409. Only a draft takes this; the invoice is issued, paid, void or written off. Correct an issued invoice with a credit note.\n- `invoice_not_finalized`: 409. Only an issued invoice takes this: finalize the draft first.\n- `customer_has_live_subscriptions`: 409. The customer has an active, trialing or pending subscription: cancel it before archiving the customer.\n- `subscription_ended`: 409. The subscription is cancelled, completed or aborted: it takes no more changes.\n- `subscription_change_pending`: 409. A change is already scheduled, or a plan change awaits payment: revoke it, or let its checkout complete or expire.\n- `plan_not_published`: 409. The plan has no published version, or the version asked is its draft: publish it (`POST /api/v2/plans/{id_or_code}/draft/publish`).\n- `no_draft`: 409. The plan has no draft.\n- `resource_required`: 422. The feature applies per resource and the request names none.\n- `stale_set`: 409. The count `set` is older than the operations kept: later adds are unknown.\n- `key_taken`: 409. A resource type's key is held by another type.\n- `resource_limit_reached`: 409. The customer holds as many stored resources of the type as allowed.\n- `credit_rule_disagreement`: 422. Features counted from one credit unit choose alike what usage past zero in the unit does: the request's choice is not another feature's.\n- `credit_overage_unpriced`: 422. Usage past zero in a credit unit would be invoiced at no money: it has no overage price and the credit unit no value in its currency. Set either, or deny access at zero.\n- `credit_deny_needs_enterprise`: 422. Deny access at zero on a limit counted from credits needs the Enterprise edition.\n- `when_refused`: 422. The change cannot take effect at `when`: an immediate downgrade, a date where only now or the period's end are allowed…\n- `payment_declined`: 402. The provider declined the charge; nothing was charged. `detail` says why, fit to show the customer. The same payment method fails again: ask for another.\n- `idempotency_key_reused`: 422. The `Idempotency-Key` was used with another request: use a new key.\n- `idempotency_request_in_progress`: 409. The first request with this `Idempotency-Key` is still running: retry shortly.\n- `idempotency_response_lost`: 409. The first request with this `Idempotency-Key` was applied but its response was lost. Read the resource for its result.\n- `idempotency_key_required`: 400. The operation moves money and requires an `Idempotency-Key`.\n- `unsupported_version`: 400. `Meteroid-Version` is not a date from the first version to the latest.\n- `unauthorized`: 401. The API key is missing, unknown or revoked.\n- `token_expired`: 401. The client API's customer token is genuine but expired: mint another.\n- `forbidden`: 403. The credentials may not do this: a scope, delegated access, an express organization.\n- `feature_not_available`: 403. The feature is not in the organization's plan or edition, or is turned off.\n- `rate_limited`: 429. Too many requests: retry after `Retry-After`.\n- `payload_too_large`: 413. The request body is too large.\n- `method_not_allowed`: 405. The path does not take this method.\n- `unsupported_media_type`: 415. The body's `Content-Type` is not one the operation takes.\n- `unavailable`: 503. A service the request needs is unavailable: retry later.\n- `not_implemented`: 501. Not implemented in this deployment.\n- `internal_error`: 500. Something failed on Meteroid's side: quote the `request_id` to support.\n- `written_not_read_back`: 500. The write was made, but reading its result back failed: read the resource by the problem's `id` (when the write named one); a retry with the same `Idempotency-Key` answers this again and never writes twice.",
+        "description": "What went wrong. New codes may be added without a new `Meteroid-Version`: read a code you do\nnot know by its HTTP status.\n\n- `invalid_request`: 400. The request could not be read: malformed JSON, a wrong type, an unknown parameter value.\n- `validation_failed`: 422. The request was read but a field or parameter is refused: see `errors`.\n- `not_expressible`: 422. The model cannot express what was asked (a flat price on seats, arrears seats…); `errors` names the field.\n- `not_found`: 404. The resource, or one the request names, does not exist.\n- `code_taken`: 409. The `code` or `external_id` is used by another resource of the same kind.\n- `already_exists`: 409. The resource already exists.\n- `conflict`: 409. The resource's state refuses the change: read `detail`.\n- `invoice_not_draft`: 409. Only a draft takes this; the invoice is issued, paid, void or written off. Correct an issued invoice with a credit note.\n- `invoice_not_finalized`: 409. Only an issued invoice takes this: finalize the draft first.\n- `customer_has_live_subscriptions`: 409. The customer has an active, trialing or pending subscription: cancel it before archiving the customer.\n- `subscription_ended`: 409. The subscription is cancelled, completed or aborted: it takes no more changes.\n- `subscription_change_pending`: 409. A change is already scheduled, or a plan change awaits payment: revoke it, or let its checkout complete or expire.\n- `plan_not_published`: 409. The plan has no published version, or the version asked is its draft: publish it (`POST /api/v2/plans/{id_or_code}/draft/publish`).\n- `no_draft`: 409. The plan has no draft.\n- `resource_required`: 422. The feature applies per resource and the request names none.\n- `stale_set`: 409. The count `set` is older than the operations kept: later adds are unknown.\n- `key_taken`: 409. A resource type's key is held by another type.\n- `resource_limit_reached`: 409. The customer holds as many stored resources of the type as allowed.\n- `credit_rule_disagreement`: 422. Features counted from one credit unit choose alike what usage past zero in the unit does: the request's choice is not another feature's.\n- `credit_overage_unpriced`: 422. Usage past zero in a credit unit would be invoiced at no money: it has no overage price and the credit unit no value in its currency. Set either, or deny access at zero.\n- `credit_deny_needs_enterprise`: 422. Deny access at zero on a limit counted from credits needs the Enterprise edition.\n- `when_refused`: 422. The change cannot take effect at `when`: an immediate downgrade, a date where only now or the period's end are allowed…\n- `payment_declined`: 402. The provider declined the charge; nothing was charged. `detail` says why, fit to show the customer. The same payment method fails again: ask for another.\n- `idempotency_key_reused`: 422. The `Idempotency-Key` was used with another request: use a new key.\n- `idempotency_request_in_progress`: 409. The first request with this `Idempotency-Key` is still running: retry shortly.\n- `idempotency_response_lost`: 409. The first request with this `Idempotency-Key` was applied but its response was lost. Read the resource for its result.\n- `idempotency_response_not_kept`: 409. The first request with this `Idempotency-Key` was applied, but its response was not kept: it held a secret, or was larger than 512 KB. Read the resource by the problem's `id` (a secret has a read of its own); it never runs again.\n- `idempotency_key_required`: 400. The operation moves money and requires an `Idempotency-Key`.\n- `unsupported_version`: 400. `Meteroid-Version` is not a date from the first version to the latest.\n- `unauthorized`: 401. The API key is missing, unknown or revoked.\n- `token_expired`: 401. The client API's customer token is genuine but expired: mint another.\n- `forbidden`: 403. The credentials may not do this: a scope, delegated access, an express organization.\n- `feature_not_available`: 403. The feature is not in the organization's plan or edition, or is turned off.\n- `rate_limited`: 429. Too many requests: retry after `Retry-After`.\n- `payload_too_large`: 413. The request body is too large.\n- `method_not_allowed`: 405. The path does not take this method.\n- `unsupported_media_type`: 415. The body's `Content-Type` is not one the operation takes.\n- `unavailable`: 503. A service the request needs is unavailable: retry later.\n- `not_implemented`: 501. Not implemented in this deployment.\n- `internal_error`: 500. Something failed on Meteroid's side: quote the `request_id` to support.\n- `written_not_read_back`: 500. The write was made, but reading its result back failed: read the resource by the problem's `id` (when the write named one); a retry with the same `Idempotency-Key` answers this again and never writes twice.",
         "enum": [
           "invalid_request",
           "validation_failed",
@@ -50396,6 +50606,7 @@
           "idempotency_key_reused",
           "idempotency_request_in_progress",
           "idempotency_response_lost",
+          "idempotency_response_not_kept",
           "idempotency_key_required",
           "unsupported_version",
           "unauthorized",
@@ -50438,6 +50649,7 @@
           "idempotency_key_reused",
           "idempotency_request_in_progress",
           "idempotency_response_lost",
+          "idempotency_response_not_kept",
           "idempotency_key_required",
           "unsupported_version",
           "unauthorized",
@@ -50480,6 +50692,7 @@
           "422. The `Idempotency-Key` was used with another request: use a new key.",
           "409. The first request with this `Idempotency-Key` is still running: retry shortly.",
           "409. The first request with this `Idempotency-Key` was applied but its response was lost. Read the resource for its result.",
+          "409. The first request with this `Idempotency-Key` was applied, but its response was not kept: it held a secret, or was larger than 512 KB. Read the resource by the problem's `id` (a secret has a read of its own); it never runs again.",
           "400. The operation moves money and requires an `Idempotency-Key`.",
           "400. `Meteroid-Version` is not a date from the first version to the latest.",
           "401. The API key is missing, unknown or revoked.",
@@ -52119,85 +52332,41 @@
         }
       },
       "RateCard": {
-        "type": "object",
-        "description": "Dated rates of a metric's usage by its dimensions: each usage event is rated by the key its\ndimensions' values match. What it rates is fixed once created.",
-        "required": [
-          "id",
-          "code",
-          "name",
-          "metric",
-          "dimensions",
-          "denomination",
-          "unit_size",
-          "on_unmatched",
-          "archived",
-          "created_at"
-        ],
-        "properties": {
-          "archived": {
-            "type": "boolean",
-            "description": "Archived: it prices no new charge; the prices it rates keep rating."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RateCardSummary"
           },
-          "at": {
-            "type": "string",
-            "format": "date",
-            "description": "The day `rates` are in force on (a single card only)."
-          },
-          "code": {
-            "type": "string"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "credit_unit": {
-            "description": "The credit unit the rates are in, on a `credit_unit` card.",
-            "$ref": "#/components/schemas/CreditUnitRef"
-          },
-          "denomination": {
-            "$ref": "#/components/schemas/Denomination"
-          },
-          "dimensions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The event properties a rate's `key` matches, in its order."
-          },
-          "id": {
-            "$ref": "#/components/schemas/RateCardId"
-          },
-          "metric": {
-            "$ref": "#/components/schemas/MetricRef",
-            "description": "The metric rated."
-          },
-          "name": {
-            "type": "string"
-          },
-          "on_unmatched": {
-            "$ref": "#/components/schemas/Unmatched",
-            "description": "What usage no key matches does: `hold` keeps the invoice waiting until it is rated,\n`ignore` leaves it unbilled."
-          },
-          "rates": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Rate"
-            },
-            "description": "The rate of each key and currency in force on `at` (a single card only)."
-          },
-          "scheduled": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Rate"
-            },
-            "description": "The changes dated after `at` (a single card only)."
-          },
-          "unit_size": {
-            "type": "string",
-            "format": "decimal",
-            "description": "Rates are per this many units (1000000: per 1M tokens)."
+          {
+            "type": "object",
+            "required": [
+              "at",
+              "rates",
+              "scheduled"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date",
+                "description": "The day `rates` are in force on."
+              },
+              "rates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Rate"
+                },
+                "description": "The rate of each key and currency in force on `at`."
+              },
+              "scheduled": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Rate"
+                },
+                "description": "The changes dated after `at`."
+              }
+            }
           }
-        }
+        ],
+        "description": "Dated rates of a metric's usage by its dimensions: each usage event is rated by the key its\ndimensions' values match. What it rates is fixed once created."
       },
       "RateCardChange": {
         "type": "object",
@@ -52300,7 +52469,7 @@
       },
       "RateCardList": {
         "type": "object",
-        "description": "A page of `RateCard` items, by cursor: pass `next_cursor` as `after` for the next.",
+        "description": "A page of `RateCardSummary` items, by cursor: pass `next_cursor` as `after` for the next.",
         "required": [
           "data",
           "next_cursor",
@@ -52310,7 +52479,7 @@
           "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/RateCard"
+              "$ref": "#/components/schemas/RateCardSummary"
             },
             "description": "The items of the page, in the list's order."
           },
@@ -52363,6 +52532,68 @@
           }
         },
         "additionalProperties": false
+      },
+      "RateCardSummary": {
+        "type": "object",
+        "description": "A rate card as lists read it, without its rates: read a card for them.",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "metric",
+          "dimensions",
+          "denomination",
+          "unit_size",
+          "on_unmatched",
+          "archived",
+          "created_at"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Archived: it prices no new charge; the prices it rates keep rating."
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "credit_unit": {
+            "description": "The credit unit the rates are in, on a `credit_unit` card.",
+            "$ref": "#/components/schemas/CreditUnitRef"
+          },
+          "denomination": {
+            "$ref": "#/components/schemas/Denomination"
+          },
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The event properties a rate's `key` matches, in its order."
+          },
+          "id": {
+            "$ref": "#/components/schemas/RateCardId"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricRef",
+            "description": "The metric rated."
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_unmatched": {
+            "$ref": "#/components/schemas/Unmatched",
+            "description": "What usage no key matches does: `hold` keeps the invoice waiting until it is rated,\n`ignore` leaves it unbilled."
+          },
+          "unit_size": {
+            "type": "string",
+            "format": "decimal",
+            "description": "Rates are per this many units (1000000: per 1M tokens)."
+          }
+        }
       },
       "RateChange": {
         "type": "object",
@@ -55401,211 +55632,114 @@
         }
       },
       "Subscription": {
-        "type": "object",
-        "description": "A subscription. Lists carry what the subscription itself holds; `quantities`, `levels`,\n`charges`, `add_ons`, `coupons`, `schedule`, `cancellation`, `minimum` and `portal` are read\non a single one.",
-        "required": [
-          "id",
-          "customer",
-          "plan",
-          "status",
-          "currency",
-          "cadence",
-          "activation",
-          "billing_day_anchor",
-          "dates",
-          "current_period",
-          "mrr",
-          "tax_inclusive",
-          "invoicing",
-          "custom_properties",
-          "created_at",
-          "updated_at"
-        ],
-        "properties": {
-          "activation": {
-            "$ref": "#/components/schemas/Activation",
-            "description": "What starts it."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SubscriptionSummary"
           },
-          "add_ons": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SubscribedAddOn"
-            },
-            "description": "The add-ons it holds."
-          },
-          "billing_day_anchor": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The day of the month its periods start on, 1 to 31 (a shorter month starts its period on\nits last day).",
-            "minimum": 1,
-            "maximum": 31
-          },
-          "cadence": {
-            "$ref": "#/components/schemas/Cadence",
-            "description": "How often it renews."
-          },
-          "cancellation": {
-            "description": "The cancellation waiting for its date; absent when none is scheduled.",
-            "$ref": "#/components/schemas/Cancellation"
-          },
-          "charges": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SubscriptionCharge"
-            },
-            "description": "The charges it bills: its plan's, its add-ons' and those added to it."
-          },
-          "checkout_session": {
-            "description": "Answered by `POST /subscriptions` with `activation: on_checkout`: the checkout session\nthe customer pays on, which activates it. Absent otherwise.",
-            "$ref": "#/components/schemas/SubscriptionCheckout"
-          },
-          "coupons": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AppliedCoupon"
-            },
-            "description": "The codes redeemed on it, oldest first: a code's own discount, or the offer it gives."
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it was created."
-          },
-          "currency": {
-            "type": "string",
-            "description": "What it is billed in (ISO 4217).",
-            "pattern": "^[A-Z]{3}$"
-          },
-          "current_period": {
-            "$ref": "#/components/schemas/CurrentPeriod",
-            "description": "The billing period it is in."
-          },
-          "custom_properties": {
+          {
             "type": "object",
-            "description": "Values of the tenant's subscription properties, by key.",
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
+            "required": [
+              "quantities",
+              "levels",
+              "charges",
+              "add_ons",
+              "coupons",
+              "schedule",
+              "entitlement_overrides",
+              "warnings",
+              "metrics_not_attributed"
+            ],
+            "properties": {
+              "add_ons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SubscribedAddOn"
+                },
+                "description": "The add-ons it holds."
+              },
+              "cancellation": {
+                "description": "The cancellation waiting for its date; absent when none is scheduled.",
+                "$ref": "#/components/schemas/Cancellation"
+              },
+              "charges": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SubscriptionCharge"
+                },
+                "description": "The charges it bills: its plan's, its add-ons' and those added to it."
+              },
+              "checkout_session": {
+                "description": "Answered by `POST /subscriptions` with `activation: on_checkout`: the checkout session\nthe customer pays on, which activates it. Absent otherwise.",
+                "$ref": "#/components/schemas/SubscriptionCheckout"
+              },
+              "coupons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AppliedCoupon"
+                },
+                "description": "The codes redeemed on it, oldest first: a code's own discount, or the offer it gives."
+              },
+              "entitlement_overrides": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Entitlement"
+                },
+                "description": "Its own entitlement rows, the subscription tier (`set` only)."
+              },
+              "levels": {
+                "type": "object",
+                "description": "The level of each usage-levels charge, by product code, as the usage it includes:\n`{\"api\": \"10000\"}`, its free level too (whose charge reads as an allowance, a `usage`\ncharge with `included` and its overage price).",
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "decimal"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "metrics_not_attributed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "With `metric_not_attributed`: the codes of the metrics it prices that are not attributed\nto its resource's type, so it bills none of their usage."
+              },
+              "minimum": {
+                "description": "The floor on what it is billed each period; absent when it has none.",
+                "$ref": "#/components/schemas/Minimum"
+              },
+              "portal": {
+                "description": "How the customer portal treats it: its own portal policy and the actions it sets over the\npolicy it follows.",
+                "$ref": "#/components/schemas/SubscriptionPortal"
+              },
+              "quantities": {
+                "type": "object",
+                "description": "The managed quantities it holds (seats), by code.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/QuantityState"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "schedule": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScheduledChange"
+                },
+                "description": "The changes waiting for their date, soonest first."
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Read whole, what it is sold with as it stands: `plan_sold_for_mismatch` (the plan is sold\nfor another resource type than the subscription's resource, or for the customer),\n`metric_not_attributed` (its resource never bills some metrics it prices)."
+              }
             }
-          },
-          "customer": {
-            "$ref": "#/components/schemas/CustomerRef",
-            "description": "The customer billed."
-          },
-          "dates": {
-            "$ref": "#/components/schemas/Dates",
-            "description": "Its start, end, billing start, activation and ending."
-          },
-          "entitlement_overrides": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Entitlement"
-            },
-            "description": "Its own entitlement rows, the subscription tier (`set` only); read on a single one."
-          },
-          "external_id": {
-            "type": "string",
-            "description": "The integrator's own id, unique per tenant; paths take it in place of the id."
-          },
-          "grants": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SubscriptionGrant"
-            },
-            "description": "What the offers applied to it give: each grant with its window, where it came from and\nwhat it wrote; absent when it has none."
-          },
-          "id": {
-            "$ref": "#/components/schemas/SubscriptionId",
-            "description": "The subscription's id, `sub_…`."
-          },
-          "invoicing": {
-            "$ref": "#/components/schemas/Invoicing",
-            "description": "How it is invoiced."
-          },
-          "levels": {
-            "type": "object",
-            "description": "The level of each usage-levels charge, by product code, as the usage it includes:\n`{\"api\": \"10000\"}`. A charge of one free level is not listed: it reads as an allowance, a\n`usage` charge with `included` and its overage price, billed in arrears.",
-            "additionalProperties": {
-              "type": "string",
-              "format": "decimal"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "metrics_not_attributed": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "With `metric_not_attributed`: the codes of the metrics it prices that are not attributed\nto its resource's type, so it bills none of their usage."
-          },
-          "minimum": {
-            "description": "The floor on what it is billed each period; absent when it has none.",
-            "$ref": "#/components/schemas/Minimum"
-          },
-          "mrr": {
-            "$ref": "#/components/schemas/Money",
-            "description": "Monthly recurring revenue, tax excluded."
-          },
-          "payment_methods": {
-            "description": "How its invoices are paid; absent: as its invoicing entity offers.",
-            "$ref": "#/components/schemas/PaymentMethods"
-          },
-          "plan": {
-            "$ref": "#/components/schemas/PlanRef",
-            "description": "The plan, with the version and option it is on."
-          },
-          "portal": {
-            "description": "How the customer portal treats it: its own portal policy and the actions it sets over the\npolicy it follows. Read on a single one.",
-            "$ref": "#/components/schemas/SubscriptionPortal"
-          },
-          "quantities": {
-            "type": "object",
-            "description": "The managed quantities it holds (seats), by code.",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/QuantityState"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "resource": {
-            "description": "The stored resource it is for (a workspace, a project), fixed once active: it bills the\nmetrics attributed to that resource's type, for the events carrying its key value. Absent:\nthe whole customer.",
-            "$ref": "#/components/schemas/ResourceRef"
-          },
-          "schedule": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ScheduledChange"
-            },
-            "description": "The changes waiting for their date, soonest first."
-          },
-          "status": {
-            "$ref": "#/components/schemas/SubscriptionStatus",
-            "description": "Where it is in its life."
-          },
-          "tax_inclusive": {
-            "type": "boolean",
-            "description": "Its prices are quoted tax included (its plan version's, when it was created)."
-          },
-          "trial": {
-            "description": "Its trial; absent when it has none.",
-            "$ref": "#/components/schemas/SubscriptionTrial"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it, or anything read of it, last changed."
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Read whole, what it is sold with as it stands: `plan_sold_for_mismatch` (the plan is sold\nfor another resource type than the subscription's resource, or for the customer),\n`metric_not_attributed` (its resource never bills some metrics it prices)."
           }
-        }
+        ],
+        "description": "A subscription read whole."
       },
       "SubscriptionAddOnGrant": {
         "type": "object",
@@ -56192,7 +56326,7 @@
       },
       "SubscriptionList": {
         "type": "object",
-        "description": "A page of `Subscription` items, by cursor: pass `next_cursor` as `after` for the next.",
+        "description": "A page of `SubscriptionSummary` items, by cursor: pass `next_cursor` as `after` for the next.",
         "required": [
           "data",
           "next_cursor",
@@ -56202,7 +56336,7 @@
           "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Subscription"
+              "$ref": "#/components/schemas/SubscriptionSummary"
             },
             "description": "The items of the page, in the list's order."
           },
@@ -56512,6 +56646,128 @@
           "aborted",
           "completed"
         ]
+      },
+      "SubscriptionSummary": {
+        "type": "object",
+        "description": "A subscription as lists read it: what the subscription itself holds. A single read adds\nits charges, levels, quantities, add-ons, coupons, schedule, cancellation, minimum and portal\n(`Subscription`).",
+        "required": [
+          "id",
+          "customer",
+          "plan",
+          "status",
+          "currency",
+          "cadence",
+          "activation",
+          "billing_day_anchor",
+          "dates",
+          "current_period",
+          "grants",
+          "mrr",
+          "tax_inclusive",
+          "invoicing",
+          "custom_properties",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "activation": {
+            "$ref": "#/components/schemas/Activation",
+            "description": "What starts it."
+          },
+          "billing_day_anchor": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The day of the month its periods start on, 1 to 31 (a shorter month starts its period on\nits last day).",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "cadence": {
+            "$ref": "#/components/schemas/Cadence",
+            "description": "How often it renews."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was created."
+          },
+          "currency": {
+            "type": "string",
+            "description": "What it is billed in (ISO 4217).",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "current_period": {
+            "$ref": "#/components/schemas/CurrentPeriod",
+            "description": "The billing period it is in."
+          },
+          "custom_properties": {
+            "type": "object",
+            "description": "Values of the tenant's subscription properties, by key.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "customer": {
+            "$ref": "#/components/schemas/CustomerRef",
+            "description": "The customer billed."
+          },
+          "dates": {
+            "$ref": "#/components/schemas/Dates",
+            "description": "Its start, end, billing start, activation and ending."
+          },
+          "external_id": {
+            "type": "string",
+            "description": "The integrator's own id, unique per tenant; paths take it in place of the id."
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionGrant"
+            },
+            "description": "What the offers applied to it give: each grant with its window, where it came from and\nwhat it wrote."
+          },
+          "id": {
+            "$ref": "#/components/schemas/SubscriptionId",
+            "description": "The subscription's id, `sub_…`."
+          },
+          "invoicing": {
+            "$ref": "#/components/schemas/Invoicing",
+            "description": "How it is invoiced."
+          },
+          "mrr": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Monthly recurring revenue, tax excluded."
+          },
+          "payment_methods": {
+            "description": "How its invoices are paid; absent: as its invoicing entity offers.",
+            "$ref": "#/components/schemas/PaymentMethods"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanRef",
+            "description": "The plan, with the version and option it is on."
+          },
+          "resource": {
+            "description": "The stored resource it is for (a workspace, a project), fixed once active: it bills the\nmetrics attributed to that resource's type, for the events carrying its key value. Absent:\nthe whole customer.",
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubscriptionStatus",
+            "description": "Where it is in its life."
+          },
+          "tax_inclusive": {
+            "type": "boolean",
+            "description": "Its prices are quoted tax included (its plan version's, when it was created)."
+          },
+          "trial": {
+            "description": "Its trial; absent when it has none.",
+            "$ref": "#/components/schemas/SubscriptionTrial"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it, or anything read of it, last changed."
+          }
+        }
       },
       "SubscriptionTrial": {
         "type": "object",
@@ -56952,6 +57208,16 @@
             "percent_of_remaining": "#/components/schemas/RemainingTermFee"
           }
         }
+      },
+      "TestCardOutcome": {
+        "type": "string",
+        "description": "How the test gateway charges the card.",
+        "enum": [
+          "succeeds",
+          "declines",
+          "insufficient_funds",
+          "authentication_required"
+        ]
       },
       "TestClock": {
         "type": "object",
@@ -62014,7 +62280,7 @@
         }
       },
       "ConflictWithKey": {
-        "description": "The code is taken. Also `idempotency_request_in_progress`, `idempotency_response_lost`: see the `Idempotency-Key` header.",
+        "description": "The code is taken. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header.",
         "headers": {
           "Meteroid-Version": {
             "$ref": "#/components/headers/Meteroid-Version"
@@ -62137,7 +62403,7 @@
         }
       },
       "IdempotencyConflict": {
-        "description": "The first request with this `Idempotency-Key` is still running (`idempotency_request_in_progress`): retry later with the same key. Or it was applied but its response was lost (`idempotency_response_lost`): read the resource for its result, never send it again with a new key.",
+        "description": "The first request with this `Idempotency-Key` is still running (`idempotency_request_in_progress`): retry later with the same key. Or it was applied but its response was lost (`idempotency_response_lost`), or not kept, holding a secret or larger than 512 KB (`idempotency_response_not_kept`, naming the resource in `id`): read the resource for its result, never send it again with a new key.",
         "headers": {
           "Meteroid-Version": {
             "$ref": "#/components/headers/Meteroid-Version"
@@ -62631,28 +62897,22 @@
         "name": "Idempotency-Key",
         "in": "header",
         "required": false,
-        "description": "Makes a retry safe on operations whose `x-idempotency` is `required` (`400 idempotency_key_required` without it) or `optional`. Kept 24 hours.\n- Same key and request: the first response is replayed (`Idempotent-Replayed: true`), or an `IdempotentReplayMarker` if it was not kept.\n- Same key, other request: `422 idempotency_key_reused`.\n- First still running: `409 idempotency_request_in_progress`.\n- First applied, response lost: `409 idempotency_response_lost`; read the resource.",
+        "description": "Makes a retry safe on operations whose `x-idempotency` is `required` (`400 idempotency_key_required` without it) or `optional`. Kept 24 hours.\n- Same key and request: the first response is replayed (`Idempotent-Replayed: true`), or `409 idempotency_response_not_kept` if it was not kept (it held a secret, or was larger than 512 KB); read the resource by the problem's `id`.\n- Same key, other request: `422 idempotency_key_reused`.\n- First still running: `409 idempotency_request_in_progress`.\n- First applied, response lost: `409 idempotency_response_lost`; read the resource.",
         "schema": {
           "type": "string",
           "minLength": 1,
           "maxLength": 255
-        },
-        "x-replay-marker": {
-          "$ref": "#/components/schemas/IdempotentReplayMarker"
         }
       },
       "Idempotency-Key-Required": {
         "name": "Idempotency-Key",
         "in": "header",
         "required": true,
-        "description": "Makes a retry safe on operations whose `x-idempotency` is `required` (`400 idempotency_key_required` without it) or `optional`. Kept 24 hours.\n- Same key and request: the first response is replayed (`Idempotent-Replayed: true`), or an `IdempotentReplayMarker` if it was not kept.\n- Same key, other request: `422 idempotency_key_reused`.\n- First still running: `409 idempotency_request_in_progress`.\n- First applied, response lost: `409 idempotency_response_lost`; read the resource.",
+        "description": "Makes a retry safe on operations whose `x-idempotency` is `required` (`400 idempotency_key_required` without it) or `optional`. Kept 24 hours.\n- Same key and request: the first response is replayed (`Idempotent-Replayed: true`), or `409 idempotency_response_not_kept` if it was not kept (it held a secret, or was larger than 512 KB); read the resource by the problem's `id`.\n- Same key, other request: `422 idempotency_key_reused`.\n- First still running: `409 idempotency_request_in_progress`.\n- First applied, response lost: `409 idempotency_response_lost`; read the resource.",
         "schema": {
           "type": "string",
           "minLength": 1,
           "maxLength": 255
-        },
-        "x-replay-marker": {
-          "$ref": "#/components/schemas/IdempotentReplayMarker"
         }
       },
       "X-Request-Id": {
@@ -62712,7 +62972,7 @@
         }
       },
       "Idempotent-Replayed": {
-        "description": "`true` on the replay of the first response to a request with the same `Idempotency-Key`: its status and body, or an `IdempotentReplayMarker` when the first response was not kept (read the resource by its `id`).",
+        "description": "`true` on the replay of the first response to a request with the same `Idempotency-Key`: its status and body, or `409 idempotency_response_not_kept` when the first response was not kept (read the resource by the problem's `id`).",
         "schema": {
           "type": "boolean"
         }

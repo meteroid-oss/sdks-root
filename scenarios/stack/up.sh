@@ -56,33 +56,26 @@ curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" \
   || fail "the API doesn't answer $base/api/v2/me with its bootstrap key"
 echo "::add-mask::$key" >&2
 
-# The worker redeems a license code in the background, against LICENSE_SERVER_URL: wait for it.
+# The worker redeems a license code in the background, against LICENSE_SERVER_URL, and every
+# process picks it up within seconds: wait until the API reports it on /api/v2/me.
 if [ -s "$here/out/license.env" ]; then
-  outcome=
+  condition=
   for _ in $(seq 90); do
-    outcome="$("${compose[@]}" logs --no-color meteroid-worker 2>&1 \
-      | grep -oE 'Instance activated with LICENSE_ACTIVATION_CODE|LICENSE_ACTIVATION_CODE was not accepted.*' | head -1 || true)"
-    [ -n "$outcome" ] && break
+    condition="$(curl -fsS "$base/api/v2/me" -H "Authorization: Bearer $key" 2>/dev/null \
+      | jq -r '.instance.license.condition // ""' 2>/dev/null || true)"
+    [ "$condition" = licensed ] && break
     sleep 2
   done
-  [ -n "$outcome" ] || outcome="LICENSE_ACTIVATION_CODE not redeemed in 3 minutes: $("${compose[@]}" logs --no-color meteroid-worker 2>&1 | grep -oE 'LICENSE_ACTIVATION_CODE could not be redeemed yet.*' | tail -1 || true)"
-  case "$outcome" in
-    "Instance activated"*)
-      echo "license: activated" >&2
-      # The API loads the stored license on its own (every 10 s while it has none): wait for it,
-      # or the first licensed calls and the clock check below are refused.
-      loaded=
-      for _ in $(seq 30); do
-        "${compose[@]}" logs --no-color meteroid-api 2>&1 | grep 'The instance license is valid again' >/dev/null && loaded=1 && break
-        sleep 2
-      done
-      if [ -n "$loaded" ]; then echo "license: loaded by the API" >&2
-      elif [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then fail "the API didn't load the license in 60 s"
-      else echo "::warning::the API didn't load the license in 60 s" >&2; fi
-      ;;
+  if [ "$condition" = licensed ]; then
+    echo "license: licensed" >&2
+  else
+    # Why, as the worker that redeems the code logged it.
+    why="$("${compose[@]}" logs --no-color meteroid-worker 2>&1 \
+      | grep -oE 'LICENSE_ACTIVATION_CODE (was not accepted|could not be redeemed yet).*' | tail -1 || true)"
+    outcome="the API's license is ${condition:-unknown} after 3 minutes${why:+: $why}"
     # The clock needs the license; the other workflows run unlicensed (the `-licensed` ones fail).
-    *) if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then fail "$outcome"; else echo "::warning::$outcome" >&2; fi ;;
-  esac
+    if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then fail "$outcome"; else echo "::warning::$outcome" >&2; fi
+  fi
 fi
 
 # Metering creates its ClickHouse tables on start; usage reads fail until it serves.

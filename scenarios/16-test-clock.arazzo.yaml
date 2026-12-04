@@ -9,7 +9,8 @@ info:
     plain HTTP calls), so these run on a test instance only. The clock is the instance's
     and only moves forward: each workflow advances it to a date of its own subscription, never to
     a fixed one, at 23:00 that day: a subscription renews at the time of day it was created, which
-    is any time of billing's day. Amounts are in cents.
+    is any time of billing's day. A test instance also saves test cards (x-internal
+    `test_cards`), which the card workflows charge without moving the clock. Amounts are in cents.
 sourceDescriptions:
   - name: meteroid
     type: openapi
@@ -516,3 +517,129 @@ workflows:
           - condition: $response.body#/data/1/amount_due == 8000
         onFailure:
           - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  # ---------------------------------------------------------------------------------------------
+  # A test card (`POST /api/v2/test_cards`, x-internal) is saved only on an instance running a test
+  # clock, so these run in this pass although they move no time.
+  - workflowId: clock-card-top-up
+    summary: A top-up is charged to the customer's saved card; a declined card refuses it with 402.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-card-{$inputs.run}", name: Card Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-card-{$inputs.run}", outcome: succeeds } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "card"
+          - condition: $response.body#/default == true
+      # Charged now to the default card: paid, the credit is granted.
+      - stepId: top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-card-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-card-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 3000 } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/amount == 3000
+      - stepId: funded
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-card-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 3000
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: declining-customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-decline-{$inputs.run}", name: Decline Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: declining-card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-decline-{$inputs.run}", outcome: declines } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: declined-top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-decline-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-decline-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 3000 } }
+        successCriteria:
+          - condition: $statusCode == 402
+          - condition: $response.body#/code == "payment_declined"
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: clock-auto-top-up
+    summary: Auto-reload $50 of credit, charged to the saved card, whenever the balance falls to $10.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-reload-{$inputs.run}", name: Reload Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: credit
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-reload-credit-{$inputs.run}" }
+        requestBody: { payload: { amount: 2000, type: paid, reason: Prepaid credit } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Without a payment method, automatic top-up is refused.
+      - stepId: auto-reload-without-card
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload:
+            auto_top_up: { method: fixed, threshold: 1000, amount: 5000, monthly_cap: 20000, customer_consent_attested: true }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
+      - stepId: card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-reload-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/default == true
+      - stepId: auto-reload
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload:
+            low_balance_thresholds: [500, 1000]
+            auto_top_up: { method: fixed, threshold: 1000, amount: 5000, monthly_cap: 20000, customer_consent_attested: true }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/auto_top_up/method == "fixed"
+          - condition: $response.body#/auto_top_up/threshold == 1000
+          - condition: $response.body#/auto_top_up/amount == 5000
+          - condition: $response.body#/auto_top_up/monthly_cap == 20000
+          - condition: $response.body#/low_balance_thresholds/length == 2
+      - stepId: auto-reload-off
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { auto_top_up: null }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 2000
