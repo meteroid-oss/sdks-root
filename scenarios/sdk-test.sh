@@ -18,6 +18,7 @@ case "$pass" in main | clock) ;; *) echo "pass: main or clock, not $pass" >&2; e
 : "${METEROID_TEST_BASE_URL:?export the env scenarios/stack/up.sh prints}"
 : "${METEROID_TEST_API_KEY:?export the env scenarios/stack/up.sh prints}"
 
+here="$(cd "$(dirname "$0")" && pwd)"
 cd "$dir"
 clock() { [ "$pass" = clock ]; }
 
@@ -61,7 +62,7 @@ allprojects {
   }
 }
 EOF
-    gradle --no-daemon --stacktrace --init-script "$init" test
+    gradle --no-daemon --stacktrace --init-script "$here/gradle-plugins.init.gradle" --init-script "$init" test
     ;;
   csharp)
     if clock; then

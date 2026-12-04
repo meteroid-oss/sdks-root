@@ -159,7 +159,7 @@ jobs:
             python) python3 -m pip install -q -e '.[dev]' ;;
             go) go test -c -o /dev/null . ;;
             rust) cargo test --test arazzo_workflows --no-run ;;
-            java) gradle --no-daemon --stacktrace testClasses ;;
+            java) gradle --no-daemon --stacktrace --init-script "$GITHUB_WORKSPACE/scenarios/gradle-plugins.init.gradle" testClasses ;;
             csharp) dotnet build ;;
           esac
 
