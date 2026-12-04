@@ -34,15 +34,36 @@ fail() {
 }
 
 "${compose[@]}" up -d --quiet-pull >&2
+# The API writes the file as its own user, readable by it only: read it through the container.
+read_key() {
+  "${compose[@]}" exec -T meteroid-api cat /out/bootstrap.env 2>/dev/null | sed -n 's/^METEROID_API_KEY=//p'
+}
+key=
 for _ in $(seq 300); do
-  [ -s "$here/out/bootstrap.env" ] && curl -fsS -o /dev/null "$base/api/v2/me" \
-    -H "Authorization: Bearer $(sed -n 's/^METEROID_API_KEY=//p' "$here/out/bootstrap.env")" && break
+  key="$(read_key || true)"
+  [ -n "$key" ] && curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" && break
   sleep 2
 done
-key="$(sed -n 's/^METEROID_API_KEY=//p' "$here/out/bootstrap.env" 2>/dev/null || true)"
-[ -n "$key" ] || fail "the API wrote no key to out/bootstrap.env in 10 minutes"
+[ -n "$key" ] || fail "the API wrote no key to /out/bootstrap.env in 10 minutes"
 curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" \
   || fail "the API doesn't answer $base/api/v2/me with its bootstrap key"
+echo "::add-mask::$key" >&2
+
+# The worker redeems a license code in the background, against LICENSE_SERVER_URL: wait for it.
+if [ -s "$here/out/license.env" ]; then
+  outcome=
+  for _ in $(seq 90); do
+    outcome="$("${compose[@]}" logs --no-color meteroid-worker 2>&1 \
+      | grep -oE 'Instance activated with LICENSE_ACTIVATION_CODE|LICENSE_ACTIVATION_CODE was not accepted.*' | head -1 || true)"
+    [ -n "$outcome" ] && break
+    sleep 2
+  done
+  case "$outcome" in
+    "Instance activated"*) echo "license: activated" >&2 ;;
+    "") fail "LICENSE_ACTIVATION_CODE not redeemed in 3 minutes: $("${compose[@]}" logs --no-color meteroid-worker 2>&1 | grep -oE 'LICENSE_ACTIVATION_CODE could not be redeemed yet.*' | tail -1 || true)" ;;
+    *) fail "$outcome" ;;
+  esac
+fi
 
 # Metering creates its ClickHouse tables on start; usage reads fail until it serves.
 healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q metering-api)" 2>/dev/null)" = healthy ]; }

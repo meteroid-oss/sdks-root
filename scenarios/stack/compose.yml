@@ -114,7 +114,8 @@ services:
       # so `up.sh` makes ./out writable).
       INSTANCE_BOOTSTRAP_OUTPUT_PATH: /out/bootstrap.env
     env_file:
-      # LICENSE_ACTIVATION_CODE, when `up.sh` has one. Redeemed once, at the first start.
+      # LICENSE_ACTIVATION_CODE, when `up.sh` has one: the worker redeems it, the API then loads
+      # the license it stored.
       - { path: ./out/license.env, required: false }
     volumes:
       - ./out:/out
@@ -129,6 +130,8 @@ services:
     image: ghcr.io/meteroid-oss/meteroid-worker:${METEROID_VERSION:-tip}
     depends_on: { meteroid-api: { condition: service_healthy } }
     environment: *meteroid
+    env_file:
+      - { path: ./out/license.env, required: false }
     restart: on-failure
     volumes: [object-store:/data/object-store]
     logging: *logging
