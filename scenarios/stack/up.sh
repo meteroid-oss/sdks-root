@@ -58,10 +58,11 @@ if [ -s "$here/out/license.env" ]; then
     [ -n "$outcome" ] && break
     sleep 2
   done
+  [ -n "$outcome" ] || outcome="LICENSE_ACTIVATION_CODE not redeemed in 3 minutes: $("${compose[@]}" logs --no-color meteroid-worker 2>&1 | grep -oE 'LICENSE_ACTIVATION_CODE could not be redeemed yet.*' | tail -1 || true)"
   case "$outcome" in
     "Instance activated"*) echo "license: activated" >&2 ;;
-    "") fail "LICENSE_ACTIVATION_CODE not redeemed in 3 minutes: $("${compose[@]}" logs --no-color meteroid-worker 2>&1 | grep -oE 'LICENSE_ACTIVATION_CODE could not be redeemed yet.*' | tail -1 || true)" ;;
-    *) fail "$outcome" ;;
+    # The clock needs the license; the other workflows run unlicensed (the `-licensed` ones fail).
+    *) if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then fail "$outcome"; else echo "::warning::$outcome" >&2; fi ;;
   esac
 fi
 

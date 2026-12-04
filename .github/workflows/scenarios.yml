@@ -5,7 +5,9 @@
 # Each job starts its own instance (scenarios/stack). The `clock-…` workflows move the instance's
 # test clock, so they run apart, on an instance with TEST_CLOCK_ENABLED and an ephemeral license:
 # the secret METEROID_TEST_LICENSE_ACTIVATION_CODE (a reusable code from Meteroid's license
-# issuer, `ephemeral_hours` 1 to 24). Without it the clock jobs are skipped.
+# issuer, `ephemeral_hours` 1 to 24), redeemed against the variable METEROID_TEST_LICENSE_SERVER_URL
+# (https://api.meteroid.com when unset). Without it the clock jobs are skipped; if it isn't
+# accepted they fail, and the other jobs run unlicensed.
 name: Scenarios
 
 on:
@@ -65,6 +67,7 @@ jobs:
         env:
           TEST_CLOCK_ENABLED: ${{ matrix.pass == 'clock' }}
           LICENSE_ACTIVATION_CODE: ${{ secrets.METEROID_TEST_LICENSE_ACTIVATION_CODE }}
+          LICENSE_SERVER_URL: ${{ vars.METEROID_TEST_LICENSE_SERVER_URL }}
         run: scenarios/stack/up.sh >> "$GITHUB_ENV"
       - name: Run the scenarios
         if: steps.gate.outputs.run == 'true'
@@ -165,6 +168,7 @@ jobs:
         env:
           TEST_CLOCK_ENABLED: ${{ matrix.pass == 'clock' }}
           LICENSE_ACTIVATION_CODE: ${{ secrets.METEROID_TEST_LICENSE_ACTIVATION_CODE }}
+          LICENSE_SERVER_URL: ${{ vars.METEROID_TEST_LICENSE_SERVER_URL }}
         run: scenarios/stack/up.sh >> "$GITHUB_ENV"
       - name: Run the workflow tests
         if: steps.gate.outputs.run == 'true'

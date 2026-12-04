@@ -50,6 +50,8 @@ x-meteroid: &meteroid
   METEROID_DEPLOYMENT: docker-compose
   # The worker and metering need it too: metering accepts events at the clock's present.
   TEST_CLOCK_ENABLED: ${TEST_CLOCK_ENABLED:-false}
+  # The issuer LICENSE_ACTIVATION_CODE is redeemed against (production's by default).
+  LICENSE_SERVER_URL: ${LICENSE_SERVER_URL:-https://api.meteroid.com}
 
 services:
   db:
