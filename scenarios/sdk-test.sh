@@ -61,7 +61,7 @@ allprojects {
   }
 }
 EOF
-    gradle --no-daemon --init-script "$init" test
+    gradle --no-daemon --stacktrace --init-script "$init" test
     ;;
   csharp)
     if clock; then
