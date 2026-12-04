@@ -33,6 +33,13 @@ fail() {
   exit 1
 }
 
+# The registries rate-limit per minute, and CI starts 14 of these at once: pull with backoff.
+for attempt in 1 2 3 4 5 6; do
+  "${compose[@]}" pull --quiet >&2 && break
+  [ "$attempt" = 6 ] && fail "could not pull the images"
+  echo "pull failed (attempt $attempt), retrying in $((attempt * 20)) s" >&2
+  sleep $((attempt * 20))
+done
 "${compose[@]}" up -d --quiet-pull >&2
 # The API writes the file as its own user, readable by it only: read it through the container.
 read_key() {
