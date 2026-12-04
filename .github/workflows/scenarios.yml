@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PERSEID_VERSION: "0.15.0"
+  PERSEID_VERSION: "0.15.1"
   METEROID_VERSION: ${{ inputs.meteroid_version || 'tip' }}
 
 jobs:
@@ -119,7 +119,6 @@ jobs:
           PERSEID_INSTALL: ${{ runner.temp }}/perseid
         run: |
           curl -fsSL "https://raw.githubusercontent.com/meteroid-oss/perseid/v$PERSEID_VERSION/install.sh" | sh
-          python3 scenarios/testing-spec.py
           "$PERSEID_INSTALL/perseid" generate ${{ matrix.language }} --out out
 
       - if: steps.gate.outputs.run == 'true' && matrix.language == 'typescript'

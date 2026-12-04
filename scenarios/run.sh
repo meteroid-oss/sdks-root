@@ -22,8 +22,6 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/scenarios"
 cp "$here"/*.arazzo.yaml "$work/scenarios/"
 cp "${SPEC:-$here/../openapi.json}" "$work/openapi.json"
-# The test endpoints (x-internal: the test clock), as their own source description.
-python3 "$here/testing-spec.py" "$work/openapi.json" "$work/scenarios/testing.openapi.json" >/dev/null
 
 # Unique per run: every code and external id carries it, so runs never collide on one tenant.
 run="${SCENARIO_RUN:-$(date -u +%Y%m%d%H%M%S)-$RANDOM}"

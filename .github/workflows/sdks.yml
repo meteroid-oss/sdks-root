@@ -18,9 +18,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      # The test endpoints (x-internal operations) the scenarios call, which perseid reads with them.
-      - if: hashFiles('openapi.json') != ''
-        run: python3 scenarios/testing-spec.py
       - if: hashFiles('openapi.json') != ''
         uses: meteroid-oss/perseid@v0.15
         with:

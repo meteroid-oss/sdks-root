@@ -5,8 +5,8 @@ info:
   description: >
     What happens without any call: usage billed when its period ends, renewals, trials converting,
     cancellations taking effect, credit lapsing. The test clock moves billing's present forward
-    (`testing.openapi.json`, the spec's x-internal operations, written by `testing-spec.py`), so
-    these run on a test instance only. The clock is the instance's
+    (the spec's x-internal `test_clock` operations, which the SDKs leave out: their steps run as
+    plain HTTP calls), so these run on a test instance only. The clock is the instance's
     and only moves forward: each workflow advances it to a date of its own subscription, never to
     a fixed one, at 23:00 that day: a subscription renews at the time of day it was created, which
     is any time of billing's day. Amounts are in cents.
@@ -14,9 +14,6 @@ sourceDescriptions:
   - name: meteroid
     type: openapi
     url: ../openapi.json
-  - name: testing
-    type: openapi
-    url: ./testing.openapi.json
 
 components:
   inputs:
@@ -123,13 +120,13 @@ workflows:
         outputs:
           finalized_on: $response.body#/finalized_on
       - stepId: period-ends
-        operationId: $sourceDescriptions.testing.advance_test_clock
+        operationId: advance_test_clock
         requestBody: { payload: { to: "{$steps.upcoming.outputs.finalized_on}T23:00:00Z", wait: false } }
         successCriteria:
           - condition: $statusCode == 202
       # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
       - stepId: period-ends-settled
-        operationId: $sourceDescriptions.testing.get_test_clock
+        operationId: get_test_clock
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/advancing_to == null
@@ -216,13 +213,13 @@ workflows:
         outputs:
           finalized_on: $response.body#/finalized_on
       - stepId: renews
-        operationId: $sourceDescriptions.testing.advance_test_clock
+        operationId: advance_test_clock
         requestBody: { payload: { to: "{$steps.upcoming.outputs.finalized_on}T23:00:00Z", wait: false } }
         successCriteria:
           - condition: $statusCode == 202
       # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
       - stepId: renews-settled
-        operationId: $sourceDescriptions.testing.get_test_clock
+        operationId: get_test_clock
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/advancing_to == null
@@ -306,13 +303,13 @@ workflows:
           id: $response.body#/id
           trial_end: $response.body#/trial/end_date
       - stepId: trial-ends
-        operationId: $sourceDescriptions.testing.advance_test_clock
+        operationId: advance_test_clock
         requestBody: { payload: { to: "{$steps.subscribe.outputs.trial_end}T23:00:00Z", wait: false } }
         successCriteria:
           - condition: $statusCode == 202
       # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
       - stepId: trial-ends-settled
-        operationId: $sourceDescriptions.testing.get_test_clock
+        operationId: get_test_clock
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/advancing_to == null
@@ -400,13 +397,13 @@ workflows:
         outputs:
           ends: $response.body#/cancellation/effective_date
       - stepId: period-ends
-        operationId: $sourceDescriptions.testing.advance_test_clock
+        operationId: advance_test_clock
         requestBody: { payload: { to: "{$steps.scheduled.outputs.ends}T23:00:00Z", wait: false } }
         successCriteria:
           - condition: $statusCode == 202
       # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
       - stepId: period-ends-settled
-        operationId: $sourceDescriptions.testing.get_test_clock
+        operationId: get_test_clock
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/advancing_to == null
@@ -494,13 +491,13 @@ workflows:
             expires_at: "{$steps.subscribe.outputs.period_end}T00:00:00Z"
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: renews
-        operationId: $sourceDescriptions.testing.advance_test_clock
+        operationId: advance_test_clock
         requestBody: { payload: { to: "{$steps.subscribe.outputs.period_end}T23:00:00Z", wait: false } }
         successCriteria:
           - condition: $statusCode == 202
       # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
       - stepId: renews-settled
-        operationId: $sourceDescriptions.testing.get_test_clock
+        operationId: get_test_clock
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/advancing_to == null

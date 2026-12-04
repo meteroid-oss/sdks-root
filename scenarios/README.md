@@ -25,7 +25,7 @@ scenarios/run.sh                                                    # Respect, e
 SCENARIOS=02-seats.arazzo.yaml scenarios/run.sh --verbose           # one file
 SPEC=../enterprise/ee/spec/api/v2/openapi.json scenarios/run.sh     # an unreleased spec
 
-python3 scenarios/testing-spec.py && perseid generate typescript --out out
+perseid generate typescript --out out
 scenarios/sdk-test.sh typescript main                               # through an SDK
 
 docker compose -p meteroid-scenarios down -v                        # stop it
@@ -63,9 +63,8 @@ sandbox tenant) for `run.sh` yourself.
   criteria comparing one of them to a literal, joined by `||` at most; `retry` on failure. Auth is the workflow's
   `x-security` (Respect's); the SDKs take their key from the environment.
 - **Time passes through the test clock**, two `x-internal` operations of the spec that the SDKs
-  leave out. `testing-spec.py` writes them to `testing.openapi.json` (generated, git-ignored), a
-  second source description whose steps run as plain HTTP calls:
-  `operationId: $sourceDescriptions.testing.advance_test_clock`. The clock is the instance's and
+  leave out: their steps run as plain HTTP calls (`operationId: advance_test_clock`). The clock is
+  the instance's and
   only moves forward:
   - advance to a date of the workflow's own subscription, read from a step, at `T23:00:00Z`
     (renewals fire at the time of day the subscription was created);
