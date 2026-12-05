@@ -158,7 +158,15 @@ jobs:
             python) python3 -m pip install -q -e '.[dev]' ;;
             go) go test -c -o /dev/null . ;;
             rust) cargo test --test arazzo_workflows --no-run ;;
-            java) gradle --no-daemon --stacktrace --init-script "$GITHUB_WORKSPACE/scenarios/gradle-plugins.init.gradle" testClasses ;;
+            # Retried: Maven Central and the plugin portal both fail to serve a plugin to some
+            # runners for a few minutes (it reads "plugin not found").
+            java)
+              for attempt in 1 2 3 4; do
+                gradle --no-daemon --stacktrace --init-script "$GITHUB_WORKSPACE/scenarios/gradle-plugins.init.gradle" testClasses && break
+                [ "$attempt" = 4 ] && exit 1
+                echo "::warning::Gradle build failed (attempt $attempt); retrying in $((attempt * 30))s"
+                sleep $((attempt * 30))
+              done ;;
             csharp) dotnet build ;;
           esac
 
