@@ -286,7 +286,6 @@ workflows:
         successCriteria: [{ condition: $statusCode == 201 }]
         outputs:
           renewal: $response.body#/current_period/end
-          charge: $response.body#/charges/0/id
       - stepId: before
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
@@ -304,7 +303,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/projection/total != $steps.before.outputs.total
@@ -328,7 +327,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
               - { type: set_term, term: { term_end: "2000-01-01", auto_renew: false } }
         successCriteria:
           - condition: $statusCode == 422
@@ -348,7 +347,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
               - { type: set_term, term: { term_end: $steps.subscribe.outputs.renewal, auto_renew: true, renewal_months: 12, notice_days: 0 } }
         successCriteria:
           - condition: $statusCode == 200
@@ -369,7 +368,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
               - { type: set_term, term: { term_end: $steps.subscribe.outputs.renewal, auto_renew: true, renewal_months: 12, notice_days: 0 } }
         successCriteria:
           - condition: $statusCode == 200
@@ -459,6 +458,7 @@ workflows:
       - stepId: send
         operationId: send_quote
         parameters: [{ name: id, in: path, value: $steps.quote.outputs.id }]
+        requestBody: { payload: { message: Here is the order form we discussed. } }
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/quote/status == "pending"
@@ -563,7 +563,9 @@ workflows:
           grants: $response.body#/grants/length
       - stepId: apply
         operationId: apply_subscription_offer
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-offer-apply-{$inputs.run}" }
         requestBody: { payload: { offer: "ct-loyalty-{$inputs.run}" } }
         successCriteria:
           - condition: $statusCode == 200
@@ -578,13 +580,17 @@ workflows:
           - condition: $response.body#/phases/0/charges/0/price == "200"
       - stepId: apply-again
         operationId: apply_subscription_offer
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-offer-apply-again-{$inputs.run}" }
         requestBody: { payload: { offer: "ct-loyalty-{$inputs.run}" } }
         successCriteria:
           - condition: $statusCode == 409 || $statusCode == 422
       - stepId: apply-trial
         operationId: apply_subscription_offer
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-offer-apply-trial-{$inputs.run}" }
         requestBody: { payload: { offer: "ct-extra-trial-{$inputs.run}" } }
         successCriteria:
           - condition: $statusCode == 409 || $statusCode == 422
@@ -651,19 +657,25 @@ workflows:
           - condition: $statusCode == 409 || $statusCode == 422
       - stepId: cancel-now
         operationId: cancel_subscription
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-lock-cancel-now-{$inputs.run}" }
         requestBody: { payload: { when: { type: immediate }, reason: Budget cut } }
         successCriteria:
           - condition: $statusCode == 409 || $statusCode == 422
       - stepId: cancel-at-period-end
         operationId: cancel_subscription
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-lock-cancel-at-period-end-{$inputs.run}" }
         requestBody: { payload: { when: { type: period_end }, reason: Budget cut } }
         successCriteria:
           - condition: $statusCode == 409 || $statusCode == 422
       - stepId: cancel-at-term-end
         operationId: cancel_subscription
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-lock-cancel-at-term-end-{$inputs.run}" }
         requestBody: { payload: { when: { type: date, date: $steps.timeline.outputs.term_end }, reason: Budget cut } }
         successCriteria:
           - condition: $statusCode == 200
@@ -724,7 +736,9 @@ workflows:
           - condition: $statusCode == 200
       - stepId: cancel-now
         operationId: cancel_subscription
-        parameters: [{ name: id_or_external_id, in: path, value: "ct-fee-{$inputs.run}" }]
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-fee-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-fee-cancel-now-{$inputs.run}" }
         requestBody: { payload: { when: { type: immediate }, reason: Moving to a competitor } }
         successCriteria:
           - condition: $statusCode == 200
