@@ -5,14 +5,14 @@ found to do in `meteroid-oss/enterprise`, as of `main` at `ab3cac64` and the `ti
 says what, where, why, and how to check it. Paths are relative to the enterprise repo;
 `meteroid-rest` is `modules/meteroid/crates/meteroid-rest`.
 
-State of CI on `sdks-root` `feat/scenarios` (7b15dd6): files 01–15 pass everywhere. What fails is
-item 1 (18 failures, all one 403) and item 2 (Respect clock pass).
+State of CI on `sdks-root` `feat/scenarios` (b1b1acc, with item 1 done): 13 of 14 jobs green. Only
+Respect's clock pass fails, on item 2.
 
 ---
 
 ## Unblocks CI
 
-### 1. Test license: add contract terms
+### 1. ~~Test license: add contract terms~~ (done 2026-12-05)
 
 The test activation code (`METEROID_TEST_LICENSE_ACTIVATION_CODE`) grants phases and offers but not
 contract terms. Every subscription, quote or timeline edit carrying a `term` answers
