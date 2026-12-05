@@ -1,0 +1,819 @@
+arazzo: 1.0.1
+info:
+  title: Contracts
+  version: 0.1.0
+  description: >
+    What a sales-led deal signs beyond a plan (Enterprise): a price schedule of phases (a launch
+    price ramping up to list, a seat floor, promotions over a phase, a switch to another plan), a
+    trial before the schedule, the schedule edited on a live subscription, a quote carrying its
+    schedule and term into the subscription it converts to, a catalog offer given mid-phase, and
+    the contract term's cancellation rules: a lock-in, an early-termination fee, renewal and its
+    opt-out notice. The subscriptions start today, monthly; phases count from the billing start.
+    Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-ramp-licensed
+    summary: >-
+      A 12-month deal ramps: three months at a launch seat price with a 10-seat floor and a first
+      month at half price, then list, then a switch to Scale from month six (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: platform-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-ramp-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-ramp-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: ct_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: sso
+        operationId: create_feature
+        requestBody: { payload: { code: "ct_ramp_sso_{$inputs.run}", name: SSO, type: { type: boolean } } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: team
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-ramp-team-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-ramp-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "500" } }]
+                - product: "ct-ramp-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: ct_seats }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "40" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-team
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-ramp-team-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: scale
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-ramp-scale-{$inputs.run}"
+            name: Scale
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-ramp-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "900" } }]
+                - product: "ct-ramp-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: ct_seats }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "35" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-scale
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-ramp-scale-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-ramp-{$inputs.run}", name: Ramp Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-ramp-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-ramp-{$inputs.run}"
+            plan: "ct-ramp-team-{$inputs.run}"
+            external_id: "ct-ramp-{$inputs.run}"
+            quantities: { ct_seats: "8" }
+            invoicing: { charge_automatically: false }
+            term: { term_months: 12, auto_renew: true, notice_days: 30 }
+            phases:
+              - offset_months: 0
+                label: Launch
+                charges: [{ plan_charge: "ct-ramp-seats-{$inputs.run}", price: "20" }]
+                min_seats: [{ managed_quantity: ct_seats, seats: "10" }]
+                promotions:
+                  - { type: discount, discount: { type: percentage, percent: "50" }, months: 1 }
+                  - { type: entitlement, feature: "ct_ramp_sso_{$inputs.run}", value: { type: "on" } }
+              - offset_months: 3
+                label: Standard
+              - offset_months: 6
+                label: Scale
+                plan: { plan: "ct-ramp-scale-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+        outputs:
+          id: $response.body#/id
+      - stepId: timeline
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 3
+          - condition: $response.body#/phases/0/label == "Launch"
+          - condition: $response.body#/phases/0/charges/0/price == "20"
+          - condition: $response.body#/phases/0/min_seats/0/seats == "10"
+          - condition: $response.body#/phases/0/promotions/length == 2
+          - condition: $response.body#/phases/1/label == "Standard"
+          - condition: $response.body#/phases/2/label == "Scale"
+          - condition: $response.body#/phases/2/end_date == null
+          - condition: $response.body#/term/auto_renew == true
+          - condition: $response.body#/term/notice_days == 30
+        outputs:
+          launch_end: $response.body#/phases/0/end_date
+          standard_start: $response.body#/phases/1/start_date
+      - stepId: phases-follow-each-other
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/1/start_date == $steps.timeline.outputs.launch_end
+      # SSO only over the launch phase: on today.
+      - stepId: sso-on-in-launch
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
+        requestBody: { payload: { feature: "ct_ramp_sso_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-trial-then-phases-licensed
+    summary: >-
+      A 14-day trial comes first; the price schedule counts from the billing start, when the
+      trial ends (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-trial-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: ct_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-trial-team-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-trial-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: ct_seats }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "40" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-trial-team-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-trial-{$inputs.run}", name: Trial Ramp Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-trial-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-trial-{$inputs.run}"
+            plan: "ct-trial-team-{$inputs.run}"
+            external_id: "ct-trial-{$inputs.run}"
+            quantities: { ct_seats: "5" }
+            invoicing: { charge_automatically: false }
+            trial: { type: custom, days: 14 }
+            phases:
+              - { offset_months: 0, label: Launch, charges: [{ plan_charge: "ct-trial-seats-{$inputs.run}", price: "20" }] }
+              - { offset_months: 1, label: List }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "trial_active"
+        outputs:
+          id: $response.body#/id
+          trial_end: $response.body#/trial/end_date
+      # The schedule starts when billing does: the trial's end.
+      - stepId: timeline
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-trial-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.trial_end
+          - condition: $response.body#/phases/0/charges/0/price == "20"
+          - condition: $response.body#/phases/1/label == "List"
+      # The trial bills nothing.
+      - stepId: no-invoice-yet
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 0
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-timeline-edit-licensed
+    summary: >-
+      A running subscription's schedule is previewed, refused as one batch, then edited under an
+      idempotency key: a ramp from its next renewal and a 12-month term (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-edit-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-edit-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-edit-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "300" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-edit-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-edit-{$inputs.run}", name: Edit Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-edit-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-edit-{$inputs.run}"
+            plan: "ct-edit-{$inputs.run}"
+            external_id: "ct-edit-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          renewal: $response.body#/current_period/end
+          charge: $response.body#/charges/0/id
+      - stepId: before
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 0
+          - condition: $response.body#/term == null
+        outputs:
+          total: $response.body#/projection/total
+      - stepId: preview
+        operationId: preview_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
+        requestBody:
+          payload:
+            ops:
+              - type: set_phases
+                phases:
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/projection/total != $steps.before.outputs.total
+        outputs:
+          total: $response.body#/projection/total
+      # A preview writes nothing.
+      - stepId: still-none
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 0
+      # A term ending in the past is refused, and the whole batch with it: the ramp too.
+      - stepId: refused-batch
+        operationId: edit_subscription_phases
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-edit-refused-{$inputs.run}" }
+        requestBody:
+          payload:
+            ops:
+              - type: set_phases
+                phases:
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+              - { type: set_term, term: { term_end: "2000-01-01", auto_renew: false } }
+        successCriteria:
+          - condition: $statusCode == 422
+      - stepId: unchanged
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 0
+      - stepId: edit
+        operationId: edit_subscription_phases
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-edit-ramp-{$inputs.run}" }
+        requestBody:
+          payload:
+            ops:
+              - type: set_phases
+                phases:
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+              - { type: set_term, term: { term_end: $steps.subscribe.outputs.renewal, auto_renew: true, renewal_months: 12, notice_days: 0 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 1
+          - condition: $response.body#/phases/0/label == "Year 1 price"
+          - condition: $response.body#/phases/0/charges/0/price == "360"
+          - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.renewal
+          - condition: $response.body#/term/term_end == $steps.subscribe.outputs.renewal
+          - condition: $response.body#/projection/total == $steps.preview.outputs.total
+      # The same key replays the edit, applied once.
+      - stepId: replay
+        operationId: edit_subscription_phases
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-edit-ramp-{$inputs.run}" }
+        requestBody:
+          payload:
+            ops:
+              - type: set_phases
+                phases:
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ charge: $steps.subscribe.outputs.charge, price: "360" }] }
+              - { type: set_term, term: { term_end: $steps.subscribe.outputs.renewal, auto_renew: true, renewal_months: 12, notice_days: 0 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.header.Idempotent-Replayed == "true"
+          - condition: $response.body#/phases/length == 1
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-quote-ramp-licensed
+    summary: >-
+      A quote signs a 12-month term with an early-termination fee and a two-phase ramp; accepted,
+      it converts to a subscription carrying the same schedule and term (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: platform-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-quote-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-quote-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: ct_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-quote-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-quote-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "1000" } }]
+                - product: "ct-quote-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: ct_seats }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "50" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-quote-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-quote-{$inputs.run}", name: Quoted Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: quote
+        operationId: create_quote
+        requestBody:
+          payload:
+            customer: "ct-quote-{$inputs.run}"
+            plan: "ct-quote-{$inputs.run}"
+            quantities: { ct_seats: "20" }
+            term:
+              term_months: 12
+              auto_renew: true
+              notice_days: 30
+              cancellation: { type: with_fee, fee: { type: fixed, amount: 250000 } }
+            phases:
+              - offset_months: 0
+                label: Onboarding
+                charges: [{ plan_charge: "ct-quote-platform-{$inputs.run}", price: "500" }]
+              - { offset_months: 6, label: Full price }
+            signers: { recipients: [{ name: Ada Keller, email: ada@quoted.example }] }
+            create_subscription_on_acceptance: true
+            overview: Business for the platform team, 20 seats, onboarding price for six months.
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "draft"
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/offset_months == 0
+          - condition: $response.body#/phases/1/offset_months == 6
+          - condition: $response.body#/term/term_months == 12
+          - condition: $response.body#/term/cancellation/type == "with_fee"
+          - condition: $response.body#/totals/contract/term_months == 12
+          - condition: $response.body#/totals/contract/phases/length == 2
+        outputs:
+          id: $response.body#/id
+      - stepId: send
+        operationId: send_quote
+        parameters: [{ name: id, in: path, value: $steps.quote.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/quote/status == "pending"
+      - stepId: accept
+        operationId: accept_quote
+        parameters: [{ name: id, in: path, value: $steps.quote.outputs.id }]
+        requestBody: { payload: { name: Ada Keller, email: ada@quoted.example, note: Signed order form } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "accepted"
+      # It converts on its own, once accepted.
+      - stepId: converted
+        operationId: get_quote
+        parameters: [{ name: id, in: path, value: $steps.quote.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/subscription/id != null
+        outputs:
+          subscription: $response.body#/subscription/id
+        onFailure:
+          - { name: wait-for-conversion, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscription-timeline
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: $steps.converted.outputs.subscription }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/label == "Onboarding"
+          - condition: $response.body#/phases/0/charges/0/price == "500"
+          - condition: $response.body#/phases/1/label == "Full price"
+          - condition: $response.body#/term/auto_renew == true
+          - condition: $response.body#/term/notice_days == 30
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-offer-mid-phase-licensed
+    summary: >-
+      During a phased subscription's launch phase, a catalog offer is given: two months at 20% off
+      from the next period. Given twice, or with a trial, it is refused (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-offer-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-offer-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-offer-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "400" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-offer-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: loyalty
+        operationId: create_offer
+        requestBody:
+          payload:
+            code: "ct-loyalty-{$inputs.run}"
+            name: Loyalty
+            grants:
+              - type: discount
+                window: { from: billing_start, duration: { type: months, months: 2 } }
+                discount: { type: percentage, percent: "20" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: trial-offer
+        operationId: create_offer
+        requestBody:
+          payload:
+            code: "ct-extra-trial-{$inputs.run}"
+            name: Extra trial
+            trial: { days: 14, payment_method: optional }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-offer-{$inputs.run}", name: Offer Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-offer-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-offer-{$inputs.run}"
+            plan: "ct-offer-{$inputs.run}"
+            external_id: "ct-offer-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            phases:
+              - { offset_months: 0, label: Launch, charges: [{ plan_charge: "ct-offer-platform-{$inputs.run}", price: "200" }] }
+              - { offset_months: 3, label: List }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          grants: $response.body#/grants/length
+      - stepId: apply
+        operationId: apply_subscription_offer
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        requestBody: { payload: { offer: "ct-loyalty-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/grants/length != $steps.subscribe.outputs.grants
+      # The schedule is kept.
+      - stepId: schedule-kept
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/charges/0/price == "200"
+      - stepId: apply-again
+        operationId: apply_subscription_offer
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        requestBody: { payload: { offer: "ct-loyalty-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 409 || $statusCode == 422
+      - stepId: apply-trial
+        operationId: apply_subscription_offer
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
+        requestBody: { payload: { offer: "ct-extra-trial-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 409 || $statusCode == 422
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-lock-in-licensed
+    summary: >-
+      A 12-month term cancellable only at its end: an earlier cancellation is refused, one at the
+      term's end is scheduled (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-lock-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-lock-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-lock-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-lock-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-lock-{$inputs.run}", name: Locked Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-lock-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-lock-{$inputs.run}"
+            plan: "ct-lock-{$inputs.run}"
+            external_id: "ct-lock-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            term: { term_months: 12, auto_renew: false, cancellation: { type: at_term_end } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: timeline
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/term/auto_renew == false
+        outputs:
+          term_end: $response.body#/term/term_end
+      - stepId: preview-now
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 409 || $statusCode == 422
+      - stepId: cancel-now
+        operationId: cancel_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: immediate }, reason: Budget cut } }
+        successCriteria:
+          - condition: $statusCode == 409 || $statusCode == 422
+      - stepId: cancel-at-period-end
+        operationId: cancel_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: period_end }, reason: Budget cut } }
+        successCriteria:
+          - condition: $statusCode == 409 || $statusCode == 422
+      - stepId: cancel-at-term-end
+        operationId: cancel_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: date, date: $steps.timeline.outputs.term_end }, reason: Budget cut } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/effective_date == $steps.timeline.outputs.term_end
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-termination-fee-licensed
+    summary: >-
+      A 12-month term cancellable early for a fee: the preview shows it, an immediate cancellation
+      bills it on the final invoice (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-fee-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-fee-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-fee-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-fee-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-fee-{$inputs.run}", name: Fee Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-fee-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-fee-{$inputs.run}"
+            plan: "ct-fee-{$inputs.run}"
+            external_id: "ct-fee-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            term: { term_months: 12, auto_renew: false, cancellation: { type: with_fee, fee: { type: fixed, amount: 30000 } } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: preview-now
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-fee-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: cancel-now
+        operationId: cancel_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-fee-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: immediate }, reason: Moving to a competitor } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length >= 1
+        outputs:
+          invoice: $response.body#/invoices/0/id
+      - stepId: final-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.cancel-now.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-opt-out-notice-licensed
+    summary: >-
+      A one-month renewing term with 30 days' notice: its opt-out deadline has passed, so turning
+      renewal off needs a recorded waiver (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-notice-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-notice-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-notice-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-notice-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-notice-{$inputs.run}", name: Notice Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-notice-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-notice-{$inputs.run}"
+            plan: "ct-notice-{$inputs.run}"
+            external_id: "ct-notice-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            term: { term_months: 1, auto_renew: true, notice_days: 30 }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: timeline
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-notice-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/term/auto_renew == true
+          - condition: $response.body#/term/notice_days == 30
+        outputs:
+          term_end: $response.body#/term/term_end
+      - stepId: opt-out-late
+        operationId: edit_subscription_phases
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-notice-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-notice-late-{$inputs.run}" }
+        requestBody:
+          payload:
+            ops: [{ type: set_term, term: { term_end: $steps.timeline.outputs.term_end, auto_renew: false } }]
+        successCriteria:
+          - condition: $statusCode == 422
+      - stepId: opt-out-waived
+        operationId: edit_subscription_phases
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-notice-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-notice-waived-{$inputs.run}" }
+        requestBody:
+          payload:
+            ops:
+              - type: set_term
+                term: { term_end: $steps.timeline.outputs.term_end, auto_renew: false }
+                waive_notice: { reason: Agreed with the account owner on the renewal call }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/term/auto_renew == false
