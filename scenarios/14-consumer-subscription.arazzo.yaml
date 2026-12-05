@@ -1,0 +1,971 @@
+arazzo: 1.0.1
+info:
+  title: Consumer subscription
+  version: 0.1.0
+  description: >
+    A streaming service sold to individuals: Individual, Duo and Family plans, each monthly or
+    annual, a number of member accounts per plan. People sign up (directly or on a hosted
+    checkout), switch to annual, step down to a smaller plan at the period's end (and change their
+    mind), redeem a three-month coupon, cancel at the period's end, and get a gift card partly
+    refunded. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  - workflowId: plans-and-signup
+    summary: Three plans, each monthly or annual; one person signs up monthly, another annual.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # How many member accounts a subscription shares: a number the app reads, not a limit.
+      - stepId: accounts-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "cs_accounts_{$inputs.run}"
+            name: Member accounts
+            unit: accounts
+            type: { type: value, value_type: number }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "119.90" } }
+              entitlements:
+                - { feature: "cs_accounts_{$inputs.run}", value: { type: number, number: "1" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/version/options/length == 2
+      - stepId: publish-individual
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: duo
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-duo-{$inputs.run}"
+            name: Duo
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "16.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "169.90" } }
+              entitlements:
+                - { feature: "cs_accounts_{$inputs.run}", value: { type: number, number: "2" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-duo
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-duo-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: family
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-family-{$inputs.run}"
+            name: Family
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "19.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "199.90" } }
+              entitlements:
+                - { feature: "cs_accounts_{$inputs.run}", value: { type: number, number: "6" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-family
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-family-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+
+      # A person, not a company: a name and an email.
+      - stepId: ana
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-ana-{$inputs.run}", name: Ana Lopez, email: ana.lopez@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ana-subscribes
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-ana-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-ana-{$inputs.run}"
+            plan: "cs-individual-{$inputs.run}"
+            option: monthly
+            external_id: "cs-ana-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/cadence == "monthly"
+          - condition: $response.body#/plan/option == "monthly"
+          - condition: $response.body#/mrr/amount == 1199
+        outputs:
+          id: $response.body#/id
+      - stepId: ana-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.ana-subscribes.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 1199
+      - stepId: ana-accounts
+        operationId: get_customer_entitlement
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-ana-{$inputs.run}" }
+          - { name: feature, in: path, value: "cs_accounts_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/number == "1"
+
+      # Family paid yearly: 199.90 now; its MRR is a twelfth, 19,990 / 12 = 1,665.83, rounded to 1,666.
+      - stepId: kim
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-kim-{$inputs.run}", name: Kim Park, email: kim.park@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: kim-subscribes
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-kim-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-kim-{$inputs.run}"
+            plan: "cs-family-{$inputs.run}"
+            option: annual
+            external_id: "cs-kim-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/cadence == "annual"
+          - condition: $response.body#/mrr/amount == 1666
+        outputs:
+          id: $response.body#/id
+      - stepId: kim-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.kim-subscribes.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 19990
+      - stepId: kim-accounts
+        operationId: get_customer_entitlement
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-kim-{$inputs.run}" }
+          - { name: feature, in: path, value: "cs_accounts_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/number == "6"
+
+  - workflowId: checkout-signup
+    summary: A sign-up waiting on the hosted checkout, abandoned; and a checkout started from the pricing page.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-co-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: accounts-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "cs_co_accounts_{$inputs.run}"
+            name: Member accounts
+            unit: accounts
+            type: { type: value, value_type: number }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-co-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-co-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "119.90" } }
+              entitlements:
+                - { feature: "cs_co_accounts_{$inputs.run}", value: { type: number, number: "1" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-co-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-leo-{$inputs.run}", name: Leo Martin, email: leo.martin@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      # The subscription waits for the customer to pay on the hosted page: nothing billed, nothing
+      # granted until then.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-leo-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-leo-{$inputs.run}"
+            plan: "cs-co-individual-{$inputs.run}"
+            option: monthly
+            external_id: "cs-leo-{$inputs.run}"
+            activation: on_checkout
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "pending_activation"
+          - condition: $response.body#/activation == "on_checkout"
+          - condition: $response.body#/mrr/amount == 0
+        outputs:
+          id: $response.body#/id
+          session: $response.body#/checkout_session/id
+          url: $response.body#/checkout_session/url
+      - stepId: session
+        operationId: get_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.subscribe.outputs.session }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/type == "subscription_activation"
+          - condition: $response.body#/status == "created"
+          - condition: $response.body#/subscription/id == $steps.subscribe.outputs.id
+          - condition: $response.body#/url == $steps.subscribe.outputs.url
+      - stepId: sessions-of-subscription
+        operationId: list_checkout_sessions
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/id == $steps.subscribe.outputs.session
+      - stepId: nothing-billed
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 0
+      - stepId: not-yet-entitled
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-leo-{$inputs.run}" }]
+        requestBody: { payload: { feature: "cs_co_accounts_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+
+      # The customer closes the page: the session is cancelled, and the subscription that never
+      # started is aborted.
+      - stepId: cancel-session
+        operationId: cancel_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.subscribe.outputs.session }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "cancelled"
+      - stepId: abort-subscription
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-leo-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cs-leo-abort-{$inputs.run}" }
+        requestBody: { payload: { when: { type: immediate }, reason: Checkout abandoned } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 0
+          - condition: $response.body#/subscription/status == "aborted"
+
+      # Later, from the pricing page: a checkout of the annual option, the subscription created
+      # once paid.
+      - stepId: pricing-page-checkout
+        operationId: create_checkout_session
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-leo-checkout-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-leo-{$inputs.run}"
+            plan: "cs-co-individual-{$inputs.run}"
+            option: annual
+            success_url: https://stream.example/welcome
+            cancel_url: https://stream.example/plans
+            expires_in_hours: 24
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "self_serve"
+          - condition: $response.body#/status == "created"
+          - condition: $response.body#/plan/option == "annual"
+        outputs:
+          id: $response.body#/id
+      - stepId: open-sessions
+        operationId: list_checkout_sessions
+        parameters: [{ name: customer, in: query, value: "cs-leo-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+
+  - workflowId: switch-to-annual
+    summary: A monthly subscriber switches to annual on the first day of a period.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-an-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-an-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-an-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "119.90" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-an-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-mia-{$inputs.run}", name: Mia Rossi, email: mia.rossi@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-mia-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-mia-{$inputs.run}"
+            plan: "cs-an-individual-{$inputs.run}"
+            option: monthly
+            external_id: "cs-mia-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 1199
+        outputs:
+          id: $response.body#/id
+      # The whole month just paid, 11.99, is credited back and the year, 119.90, invoiced. The MRR
+      # becomes 11,990 / 12 = 999.17, rounded to 999. (A credit note's amounts are negative; the
+      # criteria take no negative literal, so its positive parts are asserted.)
+      - stepId: preview-annual
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-mia-{$inputs.run}" }]
+        requestBody:
+          payload: { plan: "cs-an-individual-{$inputs.run}", option: annual, when: { type: immediate } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 11990
+          - condition: $response.body#/documents/1/type == "credit_note"
+          - condition: $response.body#/documents/1/lines/0/unit_price == "11.99"
+          - condition: $response.body#/documents/1/total < 0
+          - condition: $response.body#/subscription_after/cadence == "annual"
+          - condition: $response.body#/subscription_after/mrr/amount == 999
+      - stepId: switch
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-mia-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cs-mia-annual-{$inputs.run}" }
+        requestBody:
+          payload: { plan: "cs-an-individual-{$inputs.run}", option: annual, when: { type: immediate } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/credit_notes/length == 1
+          - condition: $response.body#/subscription/plan/option == "annual"
+          - condition: $response.body#/subscription/cadence == "annual"
+          - condition: $response.body#/subscription/mrr/amount == 999
+        outputs:
+          credit_note: $response.body#/credit_notes/0/id
+      # The month was invoiced, not yet paid: the credit note cancels that debt rather than
+      # crediting the balance.
+      - stepId: credit-note
+        operationId: get_credit_note
+        parameters: [{ name: id, in: path, value: $steps.switch.outputs.credit_note }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/origin == "plan_change"
+          - condition: $response.body#/type == "debt_cancellation"
+          - condition: $response.body#/debt_cancelled == 1199
+          - condition: $response.body#/credited == 0
+          - condition: $response.body#/total < 0
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 1199
+          - condition: $response.body#/data/0/amount_due == 0
+          - condition: $response.body#/data/1/total == 11990
+          - condition: $response.body#/data/1/amount_due == 11990
+
+  - workflowId: downgrade-then-stay
+    summary: A Family subscriber steps down to Duo at the period's end, then changes their mind.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-dg-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: accounts-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "cs_dg_accounts_{$inputs.run}"
+            name: Member accounts
+            unit: accounts
+            type: { type: value, value_type: number }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: duo
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-dg-duo-{$inputs.run}"
+            name: Duo
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-dg-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "16.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "169.90" } }
+              entitlements:
+                - { feature: "cs_dg_accounts_{$inputs.run}", value: { type: number, number: "2" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-duo
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-dg-duo-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: family
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-dg-family-{$inputs.run}"
+            name: Family
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-dg-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "19.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "199.90" } }
+              entitlements:
+                - { feature: "cs_dg_accounts_{$inputs.run}", value: { type: number, number: "6" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-family
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-dg-family-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-noah-{$inputs.run}", name: Noah Weber, email: noah.weber@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-noah-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-noah-{$inputs.run}"
+            plan: "cs-dg-family-{$inputs.run}"
+            option: monthly
+            external_id: "cs-noah-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 1999
+
+      # A smaller plan takes effect when the paid month ends: nothing credited, Duo's 16.99 billed next.
+      - stepId: preview-duo
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
+        requestBody:
+          payload: { plan: "cs-dg-duo-{$inputs.run}", option: monthly, when: { type: period_end } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "downgrade"
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 1
+          - condition: $response.body#/documents/0/type == "next_invoice"
+          - condition: $response.body#/documents/0/total == 1699
+          - condition: $response.body#/subscription_after/mrr/amount == 1699
+      - stepId: to-duo
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cs-noah-duo-{$inputs.run}" }
+        requestBody:
+          payload: { plan: "cs-dg-duo-{$inputs.run}", option: monthly, when: { type: period_end } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/invoices/length == 0
+          - condition: $response.body#/credit_notes/length == 0
+        outputs:
+          scheduled: $response.body#/scheduled_change
+      # Until then, Family as before: its price and its six accounts.
+      - stepId: schedule
+        operationId: get_subscription_schedule
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/changes/length == 1
+          - condition: $response.body#/changes/0/type == "plan_change"
+          - condition: $response.body#/changes/0/id == $steps.to-duo.outputs.scheduled
+      - stepId: still-family
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/mrr/amount == 1999
+          - condition: $response.body#/schedule/length == 1
+      - stepId: six-accounts
+        operationId: get_customer_entitlement
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }
+          - { name: feature, in: path, value: "cs_dg_accounts_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/number == "6"
+      - stepId: upcoming-duo
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/change == "plan_change"
+          - condition: $response.body#/total == 1699
+
+      # The family member stays after all: the downgrade is revoked and Family renews.
+      - stepId: revoke
+        operationId: revoke_scheduled_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.to-duo.outputs.scheduled }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/schedule/length == 0
+          - condition: $response.body#/mrr/amount == 1999
+      - stepId: upcoming-family
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 1999
+
+  - workflowId: three-month-coupon
+    summary: A launch coupon gives 3 months free at sign-up.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-cp-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-cp-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-cp-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "119.90" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-cp-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: launch-coupon
+        operationId: create_coupon
+        requestBody:
+          payload:
+            code: "3FREE-{$inputs.run}"
+            description: 3 months free
+            discount: { type: percentage, percent: "100" }
+            duration: { type: months, months: 3 }
+            applies_to: { plans: ["cs-cp-individual-{$inputs.run}"] }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      - stepId: check-launch
+        operationId: check_coupon
+        parameters: [{ name: id_or_code, in: path, value: "3FREE-{$inputs.run}" }]
+        requestBody: { payload: { plan: "cs-cp-individual-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/valid == true
+      - stepId: sam
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-sam-{$inputs.run}", name: Sam Diaz, email: sam.diaz@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 11.99 discounted 100%: nothing to pay for the first month. The MRR leaves the coupon out.
+      - stepId: sam-subscribes
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-sam-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-sam-{$inputs.run}"
+            plan: "cs-cp-individual-{$inputs.run}"
+            option: monthly
+            external_id: "cs-sam-{$inputs.run}"
+            coupons: ["3FREE-{$inputs.run}"]
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/coupons/length == 1
+          - condition: $response.body#/coupons/0/duration/type == "months"
+          - condition: $response.body#/coupons/0/duration/months == 3
+          - condition: $response.body#/mrr/amount == 1199
+        outputs:
+          id: $response.body#/id
+      - stepId: sam-first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.sam-subscribes.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/subtotal == 1199
+          - condition: $response.body#/data/0/discount == 1199
+          - condition: $response.body#/data/0/total == 0
+      # The second month is still within the three.
+      - stepId: sam-second-month
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-sam-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/subtotal == 1199
+          - condition: $response.body#/discount == 1199
+          - condition: $response.body#/total == 0
+      - stepId: sam-coupon-used
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-sam-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/coupons/0/applied_count == 1
+
+
+  - workflowId: win-back-coupon-licensed
+    summary: A subscriber about to leave redeems 5 off for 3 months on the subscription they have (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-wb-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-wb-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-wb-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "119.90" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-wb-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: winback-coupon
+        operationId: create_coupon
+        requestBody:
+          payload:
+            code: "STAY5-{$inputs.run}"
+            description: 5 off for 3 months
+            discount: { type: fixed, amount_decimal: "5", currency: USD }
+            duration: { type: months, months: 3 }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A subscriber about to leave is offered 5 off for three months, redeemed on the subscription
+      # they have: the next invoice is 11.99 - 5 = 6.99.
+      - stepId: zoe
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-zoe-{$inputs.run}", name: Zoe Kim, email: zoe.kim@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: zoe-subscribes
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-zoe-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-zoe-{$inputs.run}"
+            plan: "cs-wb-individual-{$inputs.run}"
+            option: monthly
+            external_id: "cs-zoe-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: zoe-redeems
+        operationId: redeem_subscription_coupon
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-zoe-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cs-zoe-redeem-{$inputs.run}" }
+        requestBody: { payload: { coupon: "STAY5-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/coupons/length == 1
+          - condition: $response.body#/mrr/amount == 1199
+      - stepId: zoe-next-invoice
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-zoe-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/subtotal == 1199
+          - condition: $response.body#/discount == 500
+          - condition: $response.body#/total == 699
+
+  - workflowId: cancel-at-period-end
+    summary: A subscriber cancels; they keep watching until the month they paid for ends.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-cx-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: accounts-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "cs_cx_accounts_{$inputs.run}"
+            name: Member accounts
+            unit: accounts
+            type: { type: value, value_type: number }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: duo
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-cx-duo-{$inputs.run}"
+            name: Duo
+            draft:
+              currency: USD
+              options: [{ alias: monthly, name: Monthly }, { alias: annual, name: Annual }]
+              charges:
+                - product: "cs-cx-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices:
+                    - { option: monthly, currency: USD, cadence: monthly, model: { type: flat, price: "16.99" } }
+                    - { option: annual, currency: USD, cadence: annual, model: { type: flat, price: "169.90" } }
+              entitlements:
+                - { feature: "cs_cx_accounts_{$inputs.run}", value: { type: number, number: "2" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-cx-duo-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-eli-{$inputs.run}", name: Eli Cohen, email: eli.cohen@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-eli-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-eli-{$inputs.run}"
+            plan: "cs-cx-duo-{$inputs.run}"
+            option: monthly
+            external_id: "cs-eli-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 1699
+      # At the period's end: nothing credited, no invoice after, no MRR once it ends.
+      - stepId: preview-cancel
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-eli-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/documents/length == 0
+          - condition: $response.body#/subscription_after/status == "cancelled"
+          - condition: $response.body#/subscription_after/mrr/amount == 0
+      - stepId: cancel
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-eli-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cs-eli-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: period_end }, reason: Too expensive } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/invoices/length == 0
+          - condition: $response.body#/credit_notes/length == 0
+      - stepId: still-active
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-eli-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/cancellation/reason == "Too expensive"
+          - condition: $response.body#/cancellation/initiated_by_customer == false
+      - stepId: still-entitled
+        operationId: get_customer_entitlement
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-eli-{$inputs.run}" }
+          - { name: feature, in: path, value: "cs_cx_accounts_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/number == "2"
+      # The last invoice settles the end: nothing more to pay.
+      - stepId: final-invoice
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-eli-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/change == "ends"
+          - condition: $response.body#/total == 0
+
+  - workflowId: gift-card-refund
+    summary: A gift card sold on a one-off invoice, paid in store, then partly refunded with a credit note.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-ivy-{$inputs.run}", name: Ivy Chen, email: ivy.chen@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Three months of Individual as a gift: 3 × 11.99 = 35.97.
+      - stepId: invoice
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-ivy-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-ivy-{$inputs.run}"
+            status: finalized
+            memo: "Gift card GC-{$inputs.run}"
+            lines: [{ name: "Gift card: 3 months of Individual", quantity: "3", unit_price: "11.99" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "one_off"
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/total == 3597
+          - condition: $response.body#/payment_status == "unpaid"
+        outputs:
+          id: $response.body#/id
+          line: $response.body#/lines/0/id
+      - stepId: paid-in-store
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.invoice.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "cs-ivy-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "POS-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_paid == 3597
+          - condition: $response.body#/amount_due == 0
+      # Two of the three months were never used: 2 × 11.99 = 23.98 refunded.
+      - stepId: refund
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-ivy-refund-{$inputs.run}" }]
+        requestBody:
+          payload:
+            invoice: $steps.invoice.outputs.id
+            type: refund
+            reason: Two months not used
+            lines: [{ line: $steps.invoice.outputs.line, quantity: "2" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/origin == "manual"
+          - condition: $response.body#/type == "refund"
+          - condition: $response.body#/total < 0
+          - condition: $response.body#/refunded == 2398
+          - condition: $response.body#/credited == 0
+        outputs:
+          id: $response.body#/id
+      - stepId: invoice-after
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.invoice.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/credit_notes/length == 1
+          - condition: $response.body#/credit_notes/0/id == $steps.refund.outputs.id
+      - stepId: customer-notes
+        operationId: list_credit_notes
+        parameters: [{ name: customer, in: query, value: "cs-ivy-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/refunded == 2398

@@ -1,0 +1,1096 @@
+arazzo: 1.0.1
+info:
+  title: LLM API billing
+  version: 0.1.0
+  description: >
+    An LLM API sold on prepaid credit, as the large model providers sell theirs: a price per
+    million input and output tokens of each model, credit bought up front (by wire or by invoice),
+    usage drawn from it, the balance checked before each request and refused once it runs out.
+    Enterprise customers get a negotiated discount on a rate card; a Team plan includes a monthly
+    allowance of API credits that gate access. Amounts are in cents, credits in whole credits.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, today, tomorrow]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        today: { type: string, format: date }
+        tomorrow: { type: string, format: date, description: "The end of today's window (exclusive)." }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-buy-credits
+    summary: A new developer account pays for credit by wire, then buys more by invoice.
+    description: >
+      Prepaid credit is paid credit: a grant records money received outside Meteroid, a top-up
+      sells credit on an invoice and grants it once the invoice is paid. Both land in the
+      customer's USD wallet and on its credit ledger.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-buy-{$inputs.run}", name: Buy Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $20 received by wire: paid credit, granted without an invoice.
+      - stepId: wire-credit
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-buy-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-buy-wire-{$inputs.run}" }
+        requestBody:
+          payload: { amount: 2000, type: paid, reason: Prepaid by wire, reference: "WIRE-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "paid"
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/remaining == 2000
+          # Paid currency credit always costs its face value.
+          - condition: $response.body#/cost/amount == 2000
+      # $50 more on an invoice: the credit waits for the payment.
+      - stepId: top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-buy-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-buy-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 5000, collection: send_invoice } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "awaiting_payment"
+          - condition: $response.body#/amount == 5000
+          - condition: $response.body#/currency == "USD"
+        outputs:
+          invoice: $response.body#/invoice/id
+      # Currency credit is sold one for one and untaxed: the usage it pays is taxed later.
+      - stepId: top-up-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.top-up.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/total == 5000
+          - condition: $response.body#/tax == 0
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/kind == "credit"
+      - stepId: wallet-before-payment
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-buy-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 2000
+      - stepId: pay-top-up
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.top-up.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "llm-buy-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "SEPA-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_due == 0
+      # 2000 + 5000 = 7000 on account.
+      - stepId: wallet
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-buy-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/currency == "USD"
+          - condition: $response.body#/credit_on_account == 7000
+          - condition: $response.body#/upcoming_credit == 0
+      # The ledger, newest first: the purchase, then the wire.
+      - stepId: ledger
+        operationId: list_credit_ledger
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-buy-{$inputs.run}" }
+          - { name: currency, in: query, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/type == "credit"
+          - condition: $response.body#/data/0/amount == 5000
+          - condition: $response.body#/data/0/balance_after == 7000
+          - condition: $response.body#/data/1/amount == 2000
+          - condition: $response.body#/data/1/balance_after == 2000
+      - stepId: grants
+        operationId: list_credit_grants
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-buy-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-usage-drawn-from-credit
+    summary: Token usage priced per model and direction is drawn from the prepaid balance.
+    description: >
+      The pay-as-you-go plan prices one token metric by two event properties (model, direction)
+      per million tokens. The usage of the day is priced live: the wallet's balance is the credit
+      left once the usage not invoiced yet is paid, which the API checks before serving a request.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "llm-tokens-{$inputs.run}"
+            name: Tokens
+            event_code: "llm_completion_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: tokens
+            unit_singular: token
+            unit_plural: tokens
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "llm-payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "llm-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "llm-tokens-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: dimension_rates
+                        dimensions: [model, direction]
+                        unit_size: "1000000"
+                        rates:
+                          - { key: [atlas-large, input], unit_price: "15", label: Atlas Large input }
+                          - { key: [atlas-large, output], unit_price: "75", label: Atlas Large output }
+                          - { key: [atlas-small, input], unit_price: "3", label: Atlas Small input }
+                          - { key: [atlas-small, output], unit_price: "15", label: Atlas Small output }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "llm-payg-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/charges/0/prices/0/model/rates/length == 4
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-usage-{$inputs.run}", name: Usage Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: credit
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-usage-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-usage-credit-{$inputs.run}" }
+        requestBody: { payload: { amount: 2000, type: paid, reason: Prepaid credit } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The day's completions, one event per model and direction (a real API sends one per call).
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "llm-u1-{$inputs.run}", code: "llm_completion_{$inputs.run}", customer: "llm-usage-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: input, tokens: 100000 } }
+              - { event_id: "llm-u2-{$inputs.run}", code: "llm_completion_{$inputs.run}", customer: "llm-usage-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: output, tokens: 20000 } }
+              - { event_id: "llm-u3-{$inputs.run}", code: "llm_completion_{$inputs.run}", customer: "llm-usage-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: input, tokens: 500000 } }
+              - { event_id: "llm-u4-{$inputs.run}", code: "llm_completion_{$inputs.run}", customer: "llm-usage-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: output, tokens: 100000 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 4
+      # 100k + 20k + 500k + 100k = 720k tokens.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-usage-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "llm-tokens-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "720000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "llm-usage-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "llm-usage-{$inputs.run}"
+            plan: "llm-payg-{$inputs.run}"
+            external_id: "llm-usage-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          # Pure usage: nothing recurring.
+          - condition: $response.body#/mrr/amount == 0
+      # Large: 0.1M × $15 + 0.02M × $75 = 150 + 150; small: 0.5M × $3 + 0.1M × $15 = 150 + 150.
+      # $6.00 of usage against $20.00 of credit: 1400 left.
+      - stepId: wallet
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-usage-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 2000
+          - condition: $response.body#/unbilled_usage == 600
+          - condition: $response.body#/balance == 1400
+        onFailure:
+          - { name: wait-for-pricing, type: retry, retryAfter: 2, retryLimit: 15 }
+      # What the API asks before serving a request (cached for a second).
+      - stepId: check
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-usage-{$inputs.run}" }
+          - { name: currency, in: query, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/exhausted == false
+          - condition: $response.body#/balance == 1400
+        onFailure:
+          - { name: wait-for-cache, type: retry, retryAfter: 2, retryLimit: 5 }
+      # The month's invoice so far: 600 of usage, paid by credit, nothing due.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-usage-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/subtotal == 600
+          - condition: $response.body#/total == 600
+          - condition: $response.body#/applied_credits == 600
+          - condition: $response.body#/amount_due == 0
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/amount == 600
+          - condition: $response.body#/lines/0/sub_lines/length == 4
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-credit-runs-out
+    summary: Usage past the balance is refused until the customer buys more credit.
+    description: >
+      As the providers do, a prepaid account stops at zero: the wallet is set to refuse new usage
+      once its credit is used up, the balance check answers `allowed: false`, and a paid top-up
+      lets the customer through again.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "llm-zero-tokens-{$inputs.run}"
+            name: Tokens
+            event_code: "llm_zero_completion_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: tokens
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-zero-api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "llm-zero-payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "llm-zero-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "llm-zero-tokens-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: dimension_rates
+                        dimensions: [model, direction]
+                        unit_size: "1000000"
+                        rates:
+                          - { key: [atlas-large, input], unit_price: "15" }
+                          - { key: [atlas-large, output], unit_price: "75" }
+                          - { key: [atlas-small, input], unit_price: "3" }
+                          - { key: [atlas-small, output], unit_price: "15" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "llm-zero-payg-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-zero-{$inputs.run}", name: Zero Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The minimum first purchase: $5.
+      - stepId: credit
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-zero-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-zero-credit-{$inputs.run}" }
+        requestBody: { payload: { amount: 500, type: paid, reason: First purchase } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Stop at zero, for this customer whatever its plan says.
+      - stepId: stop-at-zero
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-zero-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { usage_at_zero: deny_new, low_balance_thresholds: [100] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/usage_at_zero == "deny_new"
+          - condition: $response.body#/denies_at_zero == true
+          - condition: $response.body#/low_balance_thresholds/length == 1
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "llm-z1-{$inputs.run}", code: "llm_zero_completion_{$inputs.run}", customer: "llm-zero-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: input, tokens: 100000 } }
+              - { event_id: "llm-z2-{$inputs.run}", code: "llm_zero_completion_{$inputs.run}", customer: "llm-zero-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: output, tokens: 20000 } }
+              - { event_id: "llm-z3-{$inputs.run}", code: "llm_zero_completion_{$inputs.run}", customer: "llm-zero-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: input, tokens: 500000 } }
+              - { event_id: "llm-z4-{$inputs.run}", code: "llm_zero_completion_{$inputs.run}", customer: "llm-zero-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: output, tokens: 100000 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-zero-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "llm-zero-tokens-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "720000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "llm-zero-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "llm-zero-{$inputs.run}"
+            plan: "llm-zero-payg-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $6.00 of usage on $5.00 of credit: used up, and refused.
+      - stepId: refused
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-zero-{$inputs.run}" }
+          - { name: currency, in: query, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/exhausted == true
+          - condition: $response.body#/denies_at_zero == true
+          - condition: $response.body#/balance == 0
+        onFailure:
+          - { name: wait-for-pricing, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-zero-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-zero-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 5000, collection: send_invoice } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "awaiting_payment"
+        outputs:
+          invoice: $response.body#/invoice/id
+      - stepId: pay-top-up
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.top-up.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "llm-zero-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "CARD-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+      # 500 + 5000 − 600 = 4900 left: requests go through again.
+      - stepId: allowed-again
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-zero-{$inputs.run}" }
+          - { name: currency, in: query, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/exhausted == false
+          - condition: $response.body#/balance == 4900
+        onFailure:
+          - { name: wait-for-cache, type: retry, retryAfter: 2, retryLimit: 10 }
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-account-closed
+    summary: An account closed mid-month is invoiced its usage, paid from credit, the rest kept.
+    description: >
+      Cancelling immediately invoices the usage up to now. The final invoice is drafted for the
+      day after; finalizing it now applies the prepaid credit, which the credit ledger records.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "llm-close-tokens-{$inputs.run}"
+            name: Tokens
+            event_code: "llm_close_completion_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: tokens
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-close-api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "llm-close-payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "llm-close-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "llm-close-tokens-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: dimension_rates
+                        dimensions: [model, direction]
+                        unit_size: "1000000"
+                        rates:
+                          - { key: [atlas-large, input], unit_price: "15" }
+                          - { key: [atlas-large, output], unit_price: "75" }
+                          - { key: [atlas-small, input], unit_price: "3" }
+                          - { key: [atlas-small, output], unit_price: "15" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "llm-close-payg-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-close-{$inputs.run}", name: Close Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: credit
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-close-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-close-credit-{$inputs.run}" }
+        requestBody: { payload: { amount: 2000, type: paid, reason: Prepaid credit } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "llm-c1-{$inputs.run}", code: "llm_close_completion_{$inputs.run}", customer: "llm-close-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: input, tokens: 100000 } }
+              - { event_id: "llm-c2-{$inputs.run}", code: "llm_close_completion_{$inputs.run}", customer: "llm-close-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: output, tokens: 20000 } }
+              - { event_id: "llm-c3-{$inputs.run}", code: "llm_close_completion_{$inputs.run}", customer: "llm-close-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: input, tokens: 500000 } }
+              - { event_id: "llm-c4-{$inputs.run}", code: "llm_close_completion_{$inputs.run}", customer: "llm-close-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: output, tokens: 100000 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-close-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "llm-close-tokens-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "720000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "llm-close-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "llm-close-{$inputs.run}"
+            plan: "llm-close-payg-{$inputs.run}"
+            external_id: "llm-close-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The final invoice, previewed: 600 of usage, all of it paid by credit.
+      - stepId: preview-close
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-close-{$inputs.run}" }]
+        requestBody: { payload: { when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/documents/length == 1
+          - condition: $response.body#/documents/0/total == 600
+          - condition: $response.body#/documents/0/amount_due == 0
+          - condition: $response.body#/subscription_after/status == "cancelled"
+      - stepId: close
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-close-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-close-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: immediate }, reason: Account closed } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/subscription/status == "cancelled"
+          - condition: $response.body#/invoices/length == 1
+        outputs:
+          invoice: $response.body#/invoices/0/id
+      - stepId: finalize
+        operationId: finalize_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.close.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "llm-close-finalize-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/total == 600
+          - condition: $response.body#/applied_credits == 600
+          - condition: $response.body#/amount_due == 0
+      # Newest first: 600 drawn by the final invoice, 2000 − 600 = 1400 left on account.
+      - stepId: ledger
+        operationId: list_credit_ledger
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-close-{$inputs.run}" }
+          - { name: currency, in: query, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/type == "invoice_application"
+          # −600: a negative literal is not in the criteria subset, so the draw is pinned by the
+          # balances around it (2000 → 1400).
+          - condition: $response.body#/data/0/amount < 0
+          - condition: $response.body#/data/0/balance_after == 1400
+          - condition: $response.body#/data/1/type == "credit"
+          - condition: $response.body#/data/1/balance_after == 2000
+      - stepId: wallet
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-close-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 1400
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-enterprise-rate-card
+    summary: A rate card of model prices, a price cut scheduled, and an enterprise discount.
+    description: >
+      The model prices live on a rate card the plan prices by, so a price change is one dated
+      batch on the card. An enterprise customer's subscription takes the card at 80% and its own
+      price for one model's output tokens.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "llm-ent-tokens-{$inputs.run}"
+            name: Tokens
+            event_code: "llm_ent_completion_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: tokens
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-ent-api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: rate-card
+        operationId: create_rate_card
+        requestBody:
+          payload:
+            code: "llm-models-{$inputs.run}"
+            name: Model prices
+            metric: "llm-ent-tokens-{$inputs.run}"
+            dimensions: [model, direction]
+            unit_size: "1000000"
+            on_unmatched: hold
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/denomination == "money"
+          - condition: $response.body#/rates/length == 0
+      - stepId: rates
+        operationId: update_rate_card_rates
+        parameters: [{ name: id_or_code, in: path, value: "llm-models-{$inputs.run}" }]
+        requestBody:
+          payload:
+            rates:
+              - { key: [atlas-large, input], currency: USD, rate: "15", label: Atlas Large input }
+              - { key: [atlas-large, output], currency: USD, rate: "75", label: Atlas Large output }
+              - { key: [atlas-small, input], currency: USD, rate: "3", label: Atlas Small input }
+              - { key: [atlas-small, output], currency: USD, rate: "15", label: Atlas Small output }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/inserted == 4
+          - condition: $response.body#/rate_card/rates/length == 4
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "llm-ent-payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "llm-ent-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "llm-ent-tokens-{$inputs.run}" }
+                  prices:
+                    - { option: "*", currency: USD, model: { type: rate_card, rate_card: "llm-models-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "llm-ent-payg-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # Atlas Large input drops from $15 to $10 per million tokens tomorrow.
+      - stepId: price-cut
+        operationId: update_rate_card_rates
+        parameters: [{ name: id_or_code, in: path, value: "llm-models-{$inputs.run}" }]
+        requestBody:
+          payload:
+            effective_from: $inputs.tomorrow
+            rates: [{ key: [atlas-large, input], currency: USD, rate: "10" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/inserted == 1
+      # Today's card still reads $15, the cut scheduled.
+      - stepId: card-today
+        operationId: get_rate_card
+        parameters: [{ name: id_or_code, in: path, value: "llm-models-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/rates/length == 4
+          - condition: $response.body#/scheduled/length == 1
+          - condition: $response.body#/scheduled/0/rate == "10"
+      - stepId: changes
+        operationId: list_rate_card_changes
+        parameters: [{ name: id_or_code, in: path, value: "llm-models-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          # created, the first rates, the cut (newest first).
+          - condition: $response.body#/data/length == 3
+          - condition: $response.body#/data/0/kind == "rates_set"
+          - condition: $response.body#/data/0/rates/0/from == "15"
+          - condition: $response.body#/data/0/rates/0/to == "10"
+          - condition: $response.body#/data/2/kind == "created"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-ent-{$inputs.run}", name: Enterprise Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "llm-e1-{$inputs.run}", code: "llm_ent_completion_{$inputs.run}", customer: "llm-ent-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: input, tokens: 100000 } }
+              - { event_id: "llm-e2-{$inputs.run}", code: "llm_ent_completion_{$inputs.run}", customer: "llm-ent-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: output, tokens: 20000 } }
+              - { event_id: "llm-e3-{$inputs.run}", code: "llm_ent_completion_{$inputs.run}", customer: "llm-ent-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: input, tokens: 500000 } }
+              - { event_id: "llm-e4-{$inputs.run}", code: "llm_ent_completion_{$inputs.run}", customer: "llm-ent-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: output, tokens: 100000 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-ent-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "llm-ent-tokens-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "720000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # The negotiated price: the card at 80%, Atlas Small output at its own $10 (unscaled).
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "llm-ent-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "llm-ent-{$inputs.run}"
+            plan: "llm-ent-payg-{$inputs.run}"
+            external_id: "llm-ent-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            charges:
+              override:
+                - charge: "llm-ent-api-{$inputs.run}"
+                  price:
+                    type: rate_card
+                    rate_card: "llm-models-{$inputs.run}"
+                    multiplier: "0.8"
+                    overrides: [{ key: [atlas-small, output], unit_price: "10" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/charges/0/prices/0/model/multiplier == "0.8"
+      # Today's usage at today's rates: large input 0.1M × 15 × 0.8 = 120, large output
+      # 0.02M × 75 × 0.8 = 120, small input 0.5M × 3 × 0.8 = 120, small output 0.1M × 10 = 100.
+      # 460, against 600 at list price.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-ent-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/subtotal == 460
+          - condition: $response.body#/total == 460
+          - condition: $response.body#/amount_due == 460
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-team-included-credits
+    summary: A Team plan includes 10,000 API credits a month; access is checked against them.
+    description: >
+      The Team plan sells a monthly credit pack and prices tokens in API credits ($0.01 each).
+      A feature counted from the credit balance answers whether a request may run: refused until
+      the pack is paid, then allowed while the request's credits fit in the balance.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # The credit unit and the feature counting it are the tenant's, named by fixed codes (a
+      # credit unit code cannot carry the run suffix): created once, reused by later runs.
+      - stepId: credits-product
+        operationId: create_product
+        requestBody: { payload: { code: llm-api-credits, name: API credits } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit
+        operationId: create_credit_unit
+        requestBody:
+          payload:
+            code: LLM_CREDIT
+            name: API credit
+            plural_name: API credits
+            precision: 0
+            product: llm-api-credits
+            prices: { USD: "0.01" }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: credit-unit-terms
+        operationId: update_credit_unit
+        parameters: [{ name: id_or_code, in: path, value: LLM_CREDIT }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { product: llm-api-credits, prices: { USD: "0.01" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/precision == 0
+          - condition: $response.body#/prices/USD == "0.01"
+      # Requests stop at zero (deny_new): the rule of every plan pricing in LLM_CREDIT.
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: llm_api_credits
+            name: API credits
+            unit: credits
+            type:
+              type: limit
+              counted_by: credits
+              credit_unit: LLM_CREDIT
+              policy: { resets: { type: never }, at_limit: deny_new }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "llm-team-tokens-{$inputs.run}"
+            name: Tokens
+            event_code: "llm_team_completion_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: tokens
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: api-product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-team-api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: pack-product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-team-pack-{$inputs.run}", name: Team credits } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $100 a month for 10,000 credits that lapse with the period; tokens priced in credits
+      # (1500 credits per million Atlas Large input tokens = $15).
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "llm-team-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "llm-team-pack-{$inputs.run}"
+                  preset: credit_pack
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: monthly
+                      model: { type: flat, price: "100" }
+                      grant: { amount_decimal: "10000", credit_unit: LLM_CREDIT, expires_after: { unit: billing_period } }
+                - product: "llm-team-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "llm-team-tokens-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      credit_unit: { unit: LLM_CREDIT, rate: "0.01" }
+                      model:
+                        type: dimension_rates
+                        dimensions: [model, direction]
+                        unit_size: "1000000"
+                        rates:
+                          - { key: [atlas-large, input], unit_price: "1500" }
+                          - { key: [atlas-large, output], unit_price: "7500" }
+                          - { key: [atlas-small, input], unit_price: "300" }
+                          - { key: [atlas-small, output], unit_price: "1500" }
+              entitlements:
+                - { feature: llm_api_credits, value: { type: "on" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "llm-team-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/credit_rules/length == 1
+          - condition: $response.body#/version/credit_rules/0/at_zero == "deny_new"
+          - condition: $response.body#/version/entitlements/0/credits/per_cycle/amount == "10000"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-team-{$inputs.run}", name: Team Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "llm-t1-{$inputs.run}", code: "llm_team_completion_{$inputs.run}", customer: "llm-team-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: input, tokens: 100000 } }
+              - { event_id: "llm-t2-{$inputs.run}", code: "llm_team_completion_{$inputs.run}", customer: "llm-team-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: output, tokens: 20000 } }
+              - { event_id: "llm-t3-{$inputs.run}", code: "llm_team_completion_{$inputs.run}", customer: "llm-team-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: input, tokens: 500000 } }
+              - { event_id: "llm-t4-{$inputs.run}", code: "llm_team_completion_{$inputs.run}", customer: "llm-team-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: output, tokens: 100000 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-team-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "llm-team-tokens-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "720000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "llm-team-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "llm-team-{$inputs.run}"
+            plan: "llm-team-{$inputs.run}"
+            external_id: "llm-team-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 10000
+        outputs:
+          id: $response.body#/id
+      # The pack is granted once its invoice is paid: until then, no credit, no access.
+      - stepId: denied-unpaid
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-team-{$inputs.run}" }]
+        requestBody: { payload: { feature: llm_api_credits, requested: "100" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "credit_exhausted"
+      - stepId: pack-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 10000
+        outputs:
+          invoice: $response.body#/data/0/id
+      - stepId: pay-pack
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.pack-invoice.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "llm-team-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "CARD-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # The day's usage in credits: 150 + 150 + 150 + 150 = 600; 10000 − 600 = 9400 left.
+      - stepId: credit-balance
+        operationId: check_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-team-{$inputs.run}" }
+          - { name: credit_unit, in: query, value: LLM_CREDIT }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/balance == 9400
+          - condition: $response.body#/credit_unit_precision == 0
+        onFailure:
+          - { name: wait-for-grant, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-team-{$inputs.run}" }]
+        requestBody: { payload: { feature: llm_api_credits, requested: "100" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/remaining == "9400"
+        onFailure:
+          - { name: wait-for-cache, type: retry, retryAfter: 2, retryLimit: 5 }
+      # A request that would cost 9500 credits does not fit in 9400.
+      - stepId: too-large
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-team-{$inputs.run}" }]
+        requestBody: { payload: { feature: llm_api_credits, requested: "9500" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "credit_exhausted"
+      # The usage is covered by credit: the next invoice is next month's pack only.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "llm-team-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 10000
+          - condition: $response.body#/lines/length == 2
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: llm-spend-limit-licensed
+    summary: A monthly spend limit the API enforces; alerts at 50% (needs a license).
+    description: >
+      Meteroid measures the usage charges of the current periods against the limit and reports
+      where they stand; stopping requests at a `stop` limit is the API's job.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "llm-cap-tokens-{$inputs.run}"
+            name: Tokens
+            event_code: "llm_cap_completion_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: tokens
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "llm-cap-api-{$inputs.run}", name: API } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "llm-cap-payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "llm-cap-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "llm-cap-tokens-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: dimension_rates
+                        dimensions: [model, direction]
+                        unit_size: "1000000"
+                        rates:
+                          - { key: [atlas-large, input], unit_price: "15" }
+                          - { key: [atlas-large, output], unit_price: "75" }
+                          - { key: [atlas-small, input], unit_price: "3" }
+                          - { key: [atlas-small, output], unit_price: "15" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "llm-cap-payg-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "llm-cap-{$inputs.run}", name: Cap Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "llm-s1-{$inputs.run}", code: "llm_cap_completion_{$inputs.run}", customer: "llm-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: input, tokens: 100000 } }
+              - { event_id: "llm-s2-{$inputs.run}", code: "llm_cap_completion_{$inputs.run}", customer: "llm-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-large, direction: output, tokens: 20000 } }
+              - { event_id: "llm-s3-{$inputs.run}", code: "llm_cap_completion_{$inputs.run}", customer: "llm-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: input, tokens: 500000 } }
+              - { event_id: "llm-s4-{$inputs.run}", code: "llm_cap_completion_{$inputs.run}", customer: "llm-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { model: atlas-small, direction: output, tokens: 100000 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-cap-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "llm-cap-tokens-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "720000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "llm-cap-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "llm-cap-{$inputs.run}"
+            plan: "llm-cap-payg-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # $10 a month, alerts at the default 50, 80 and 100%.
+      - stepId: limit
+        operationId: create_spend_limit
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-cap-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "llm-cap-limit-{$inputs.run}" }
+        requestBody: { payload: { currency: USD, amount: 1000, action: stop } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/action == "stop"
+          - condition: $response.body#/set_by == "tenant"
+          - condition: $response.body#/threshold_percents/length == 3
+        outputs:
+          id: $response.body#/id
+      # $6.00 spent of $10.00: past 50%, under 100%.
+      - stepId: measured
+        operationId: get_spend_limit
+        parameters:
+          - { name: id_or_external_id, in: path, value: "llm-cap-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.limit.outputs.id }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/spend == 600
+          - condition: $response.body#/status == "warning"
+        onFailure:
+          - { name: wait-for-measure, type: retry, retryAfter: 2, retryLimit: 15 }

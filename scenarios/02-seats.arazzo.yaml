@@ -1,0 +1,175 @@
+arazzo: 1.0.1
+info:
+  title: Seat-based billing
+  version: 0.1.0
+  description: >
+    A platform fee plus a price per seat, billed monthly in advance: build the catalog, subscribe a
+    customer from a past date (each period since is billed), add seats mid-period, then cancel at
+    the period's end. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, months_ago_2]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        months_ago_2: { type: string, format: date, description: The first day of the month two months ago. }
+
+workflows:
+  - workflowId: seats-lifecycle
+    summary: Platform fee + seats, from catalog to cancellation.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # The catalog: two products, the seats the subscriptions count, and a plan pricing them.
+      - stepId: platform-product
+        operationId: create_product
+        requestBody: { payload: { code: "platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A map key cannot carry the run suffix (`quantities: {seats: "5"}`), so the quantity has a
+      # fixed code: created once per tenant, and an earlier run's is reused.
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "team-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "49" } }]
+                - product: "seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: seats, min: 1 }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "15" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters:
+          - { name: id_or_code, in: path, value: "team-{$inputs.run}" }
+        successCriteria: [{ condition: $statusCode == 200 }]
+
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "seats-{$inputs.run}", name: Seat Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      # Started two months ago with 5 seats: each period since is billed, 49 + 5 × 15 = 124.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters:
+          - { name: Idempotency-Key, in: header, value: "seats-sub-{$inputs.run}" }
+        requestBody:
+          payload:
+            customer: "seats-{$inputs.run}"
+            plan: "team-{$inputs.run}"
+            external_id: "seats-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            quantities: { seats: "5" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/currency == "USD"
+          - condition: $response.body#/mrr/amount == 12400
+        outputs:
+          id: $response.body#/id
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 3
+          - condition: $response.body#/data/0/total == 12400
+          - condition: $response.body#/data/0/status == "finalized"
+        # The periods since the start date are invoiced by the workers, just after the creation.
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          first: $response.body#/data/0/id
+      - stepId: invoice-lines
+        operationId: get_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.invoices.outputs.first }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/subtotal == 12400
+
+      # Three more seats now: the preview prices the rest of the period before anything is written.
+      - stepId: preview-seats
+        operationId: preview_quantity_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "seats-{$inputs.run}" }
+          - { name: quantity, in: path, value: seats }
+        requestBody: { payload: { delta: "+3" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/incomplete == false
+          - condition: $response.body#/subscription_after/mrr/amount == 16900
+      - stepId: add-seats
+        operationId: change_quantity
+        parameters:
+          - { name: id_or_external_id, in: path, value: "seats-{$inputs.run}" }
+          - { name: quantity, in: path, value: seats }
+          - { name: Idempotency-Key, in: header, value: "seats-add-{$inputs.run}" }
+        requestBody: { payload: { delta: "+3" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+      - stepId: after-seats
+        operationId: get_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "seats-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/mrr/amount == 16900
+
+      # Cancelled at the period's end: still active until then, with the cancellation scheduled.
+      - stepId: preview-cancel
+        operationId: preview_cancellation
+        parameters:
+          - { name: id_or_external_id, in: path, value: "seats-{$inputs.run}" }
+        requestBody: { payload: { when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/when == "period_end"
+      - stepId: cancel
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "seats-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "seats-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: period_end }, reason: Moving to annual } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+      - stepId: still-active
+        operationId: get_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "seats-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/cancellation/reason == "Moving to annual"

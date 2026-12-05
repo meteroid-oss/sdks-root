@@ -1,0 +1,874 @@
+arazzo: 1.0.1
+info:
+  title: Payments platform
+  version: 0.1.0
+  description: >
+    A payments platform billing its merchants: a percentage of the card volume plus a fixed fee per
+    transaction, measured from the payment events the platform reports. Merchants on the public rate,
+    merchants with negotiated rates, volume tiers, fees disputed and credited, and invoices written
+    by hand for hardware, paid by wire or voided. Amounts are in cents; event amounts are in dollars.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, today, tomorrow, months_ago_2]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        today: { type: string, format: date }
+        tomorrow: { type: string, format: date, description: "The end of today's window (exclusive)." }
+        months_ago_2: { type: string, format: date, description: The first day of the month two months ago. }
+
+workflows:
+  - workflowId: processing-fees-backbilled
+    summary: >-
+      A merchant on 2.9% + 30¢, onboarded with its last months of payments: the month of payments is
+      invoiced, paid by wire, and its invoice checked line by line.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # Two metrics read the same payment event: one sums its amount (the volume), one counts it.
+      - stepId: volume-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-volume-{$inputs.run}"
+            name: Card volume
+            event_code: "pay_charge_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: amount
+            unit_singular: dollar
+            unit_plural: dollars
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transactions-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-transactions-{$inputs.run}"
+            name: Card transactions
+            event_code: "pay_charge_{$inputs.run}"
+            aggregation: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: processing-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-processing-{$inputs.run}", name: Card processing } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transaction-fee-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-transaction-fee-{$inputs.run}", name: Transaction fee } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pay-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: "pay-processing-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-volume-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: percentage, percent: "2.9" } }]
+                - product: "pay-transaction-fee-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-transactions-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.30" } }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/version/charges/0/timing/billing == "arrears"
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pay-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-merchant-{$inputs.run}", name: Corner Bakery, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      # The merchant's payments of two months ago, reported late: backfilling takes them.
+      - stepId: payments
+        operationId: ingest_events
+        requestBody:
+          payload:
+            allow_backfilling: true
+            events:
+              - { event_id: "pay-ch-1-{$inputs.run}", code: "pay_charge_{$inputs.run}", customer: "pay-merchant-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T10:00:00Z", properties: { amount: "100.00", card: visa } }
+              - { event_id: "pay-ch-2-{$inputs.run}", code: "pay_charge_{$inputs.run}", customer: "pay-merchant-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T11:00:00Z", properties: { amount: 250, card: mastercard } }
+              - { event_id: "pay-ch-3-{$inputs.run}", code: "pay_charge_{$inputs.run}", customer: "pay-merchant-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T12:00:00Z", properties: { amount: 50, card: visa } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 3
+          - condition: $response.body#/rejected/length == 0
+      - stepId: volume-metered
+        description: Metering is asynchronous; the subscription bills what it has aggregated.
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "pay-merchant-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "pay-volume-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "400"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-merchant-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-merchant-{$inputs.run}"
+            plan: "pay-standard-{$inputs.run}"
+            external_id: "pay-merchant-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/mrr/amount == 0
+        outputs:
+          id: $response.body#/id
+      # Usage is billed in arrears: the month of payments is invoiced when the next one starts; the
+      # month after, without payments, closes at zero. One invoice is issued.
+      - stepId: issued
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: status, in: query, value: [finalized] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "recurring"
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          invoice: $response.body#/data/0/id
+      # The merchant wires what it owes; usage was 100 + 250 + 50 = 400 at 2.9%: 11.60, and
+      # 3 transactions at 0.30: 0.90; 12.50 in all.
+      - stepId: paid
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "pay-merchant-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 1250
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_due == 0
+          - condition: $response.body#/amount_paid == 1250
+          - condition: $response.body#/payments/0/amount == 1250
+      # Line by line, in the plan's order: the processing fee, then the transaction fee.
+      - stepId: invoice-lines
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.issued.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/subtotal == 1250
+          - condition: $response.body#/tax == 0
+          - condition: $response.body#/lines/0/name == "Card processing"
+          - condition: $response.body#/lines/0/billing == "usage"
+          - condition: $response.body#/lines/0/quantity == "400"
+          - condition: $response.body#/lines/0/unit_price == "0.029"
+          - condition: $response.body#/lines/0/amount == 1160
+          - condition: $response.body#/lines/1/name == "Transaction fee"
+          - condition: $response.body#/lines/1/quantity == "3"
+          - condition: $response.body#/lines/1/unit_price == "0.3"
+          - condition: $response.body#/lines/1/amount == 90
+
+  - workflowId: negotiated-rates
+    summary: >-
+      A large merchant signs at 2.2% + 15¢ on the public plan: its subscription overrides both
+      prices, and its back-billed month is invoiced at them.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: volume-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-ent-volume-{$inputs.run}"
+            name: Card volume
+            event_code: "pay_ent_charge_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: amount
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transactions-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-ent-transactions-{$inputs.run}"
+            name: Card transactions
+            event_code: "pay_ent_charge_{$inputs.run}"
+            aggregation: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: processing-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-ent-processing-{$inputs.run}", name: Card processing } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transaction-fee-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-ent-transaction-fee-{$inputs.run}", name: Transaction fee } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pay-ent-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: "pay-ent-processing-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-ent-volume-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: percentage, percent: "2.9" } }]
+                - product: "pay-ent-transaction-fee-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-ent-transactions-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.30" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pay-ent-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-ent-{$inputs.run}", name: Globex Marketplace, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: payments
+        operationId: ingest_events
+        requestBody:
+          payload:
+            allow_backfilling: true
+            events:
+              - { event_id: "pay-ent-1-{$inputs.run}", code: "pay_ent_charge_{$inputs.run}", customer: "pay-ent-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T09:00:00Z", properties: { amount: 4000 } }
+              - { event_id: "pay-ent-2-{$inputs.run}", code: "pay_ent_charge_{$inputs.run}", customer: "pay-ent-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T15:00:00Z", properties: { amount: 6000 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 2
+      - stepId: volume-metered
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "pay-ent-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "pay-ent-volume-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "10000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+
+      # The contract's rates replace the plan's prices for this subscription only.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-ent-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-ent-{$inputs.run}"
+            plan: "pay-ent-standard-{$inputs.run}"
+            external_id: "pay-ent-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            invoicing: { charge_automatically: false }
+            charges:
+              override:
+                - { charge: "pay-ent-processing-{$inputs.run}", price: { type: percentage, percent: "2.2" } }
+                - { charge: "pay-ent-transaction-fee-{$inputs.run}", price: { type: per_unit, unit_price: "0.15" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/charges/length == 2
+          - condition: $response.body#/charges/0/origin == "plan"
+        outputs:
+          id: $response.body#/id
+      - stepId: plan-unchanged
+        description: The public plan keeps its list prices.
+        operationId: get_plan
+        parameters: [{ name: id_or_code, in: path, value: "pay-ent-standard-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/charges/0/prices/0/model/percent == "2.9"
+      # 10,000.00 at 2.2%: 220.00; 2 transactions at 0.15: 0.30; 220.30.
+      - stepId: issued
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: status, in: query, value: [finalized] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 22030
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          invoice: $response.body#/data/0/id
+      # The subscription reads its own prices, in the plan's order.
+      - stepId: subscription-prices
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "pay-ent-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/charges/0/prices/0/model/percent == "2.2"
+          - condition: $response.body#/charges/1/prices/0/model/unit_price == "0.15"
+      - stepId: invoice-lines
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.issued.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/0/quantity == "10000"
+          - condition: $response.body#/lines/0/unit_price == "0.022"
+          - condition: $response.body#/lines/0/amount == 22000
+          - condition: $response.body#/lines/1/quantity == "2"
+          - condition: $response.body#/lines/1/unit_price == "0.15"
+          - condition: $response.body#/lines/1/amount == 30
+
+  - workflowId: volume-tiers
+    summary: >-
+      The Scale plan prices the whole month's volume at the rate of the tier it reaches: 2.9% below
+      10,000, 2.5% from 10,000, 2.0% from 100,000, plus 30¢ a transaction. This month's payments so
+      far are priced on the upcoming invoice.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: volume-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-scale-volume-{$inputs.run}"
+            name: Card volume
+            event_code: "pay_scale_charge_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: amount
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transactions-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-scale-transactions-{$inputs.run}"
+            name: Card transactions
+            event_code: "pay_scale_charge_{$inputs.run}"
+            aggregation: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: processing-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-scale-processing-{$inputs.run}", name: Card processing } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transaction-fee-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-scale-transaction-fee-{$inputs.run}", name: Transaction fee } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A rate per dollar of volume (0.029 is 2.9%), by volume tier.
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pay-scale-{$inputs.run}"
+            name: Scale
+            draft:
+              currency: USD
+              charges:
+                - product: "pay-scale-processing-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-scale-volume-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      model:
+                        type: volume
+                        tiers:
+                          - { first_unit: "0", unit_price: "0.029" }
+                          - { first_unit: "10000", unit_price: "0.025" }
+                          - { first_unit: "100000", unit_price: "0.02" }
+                - product: "pay-scale-transaction-fee-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-scale-transactions-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.30" } }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/version/charges/0/prices/0/model/tiers/length == 3
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pay-scale-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-scale-{$inputs.run}", name: Initech Travel, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: payments
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "pay-scale-1-{$inputs.run}", code: "pay_scale_charge_{$inputs.run}", customer: "pay-scale-{$inputs.run}", properties: { amount: 6000 } }
+              - { event_id: "pay-scale-2-{$inputs.run}", code: "pay_scale_charge_{$inputs.run}", customer: "pay-scale-{$inputs.run}", properties: { amount: "7000.40" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 2
+      - stepId: volume-metered
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "pay-scale-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "pay-scale-volume-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "13000.4"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-scale-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-scale-{$inputs.run}"
+            plan: "pay-scale-{$inputs.run}"
+            external_id: "pay-scale-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 13,000.40 reaches the 10,000 tier: all of it at 2.5%, 325.01; 2 transactions: 0.60.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "pay-scale-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/total == 32561
+          - condition: $response.body#/amount_due == 32561
+      # Line by line, in the plan's order.
+      - stepId: upcoming-lines
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "pay-scale-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/0/quantity == "13000.4"
+          - condition: $response.body#/lines/0/amount == 32501
+          - condition: $response.body#/lines/0/sub_lines/length == 1
+          - condition: $response.body#/lines/0/sub_lines/0/unit_price == "0.025"
+          - condition: $response.body#/lines/0/sub_lines/0/tier/mode == "volume"
+          - condition: $response.body#/lines/0/sub_lines/0/tier/first_unit == 10000
+          - condition: $response.body#/lines/1/amount == 60
+
+  - workflowId: disputed-fee-credit-note
+    summary: >-
+      Invoicing as a product: 0.4% of the volume a merchant invoices through the platform. An
+      invoice the merchant later cancelled was counted; the merchant disputes its fee, and the
+      platform cancels that part of the debt with a credit note before the rest is paid.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-invoiced-volume-{$inputs.run}"
+            name: Invoiced volume
+            event_code: "pay_invoice_paid_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: amount
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-invoicing-{$inputs.run}", name: Invoicing } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pay-invoicing-{$inputs.run}"
+            name: Invoicing
+            draft:
+              currency: USD
+              charges:
+                - product: "pay-invoicing-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-invoiced-volume-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: percentage, percent: "0.4" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pay-invoicing-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-dispute-{$inputs.run}", name: Acme Consulting, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: invoices-paid
+        operationId: ingest_events
+        requestBody:
+          payload:
+            allow_backfilling: true
+            events:
+              - { event_id: "pay-inv-1-{$inputs.run}", code: "pay_invoice_paid_{$inputs.run}", customer: "pay-dispute-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T08:00:00Z", properties: { amount: 12000 } }
+              - { event_id: "pay-inv-2-{$inputs.run}", code: "pay_invoice_paid_{$inputs.run}", customer: "pay-dispute-{$inputs.run}", timestamp: "{$inputs.months_ago_2}T16:00:00Z", properties: { amount: 8000 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 2
+      - stepId: volume-metered
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "pay-dispute-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.months_ago_2 }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "pay-invoiced-volume-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "20000"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-dispute-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-dispute-{$inputs.run}"
+            plan: "pay-invoicing-{$inputs.run}"
+            start_date: $inputs.months_ago_2
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      # 20,000.00 invoiced at 0.4%: 80.00.
+      - stepId: issued
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: status, in: query, value: [finalized] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 8000
+        onFailure:
+          - { name: wait-for-catch-up, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          invoice: $response.body#/data/0/id
+      - stepId: invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.issued.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/quantity == "20000"
+          - condition: $response.body#/lines/0/unit_price == "0.004"
+          - condition: $response.body#/lines/0/amount == 8000
+        outputs:
+          line: $response.body#/lines/0/id
+      # The 12,000.00 invoice was cancelled by the merchant: its 0.4%, 48.00, is cancelled.
+      - stepId: dispute
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-dispute-note-{$inputs.run}" }]
+        requestBody:
+          payload:
+            invoice: $steps.issued.outputs.invoice
+            type: debt_cancellation
+            reason: Fee on an invoice the merchant cancelled
+            lines:
+              - { line: $steps.invoice.outputs.line, amount: 4800 }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/type == "debt_cancellation"
+          # Its amounts are negative (-48.00), the part cancelling debt positive. The runner reads
+          # no negative literal, so the total is checked by its sign.
+          - condition: $response.body#/total < 0
+          - condition: $response.body#/debt_cancelled == 4800
+          - condition: $response.body#/refunded == 0
+      - stepId: after-dispute
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.issued.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_notes/length == 1
+          - condition: $response.body#/total == 8000
+          # 80.00 - 48.00 = 32.00 left to pay.
+          - condition: $response.body#/amount_due == 3200
+      - stepId: notes-of-invoice
+        operationId: list_credit_notes
+        parameters: [{ name: invoice, in: query, value: $steps.issued.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/debt_cancelled == 4800
+      - stepId: rest-paid
+        operationId: record_invoice_payment
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.invoice }
+          - { name: Idempotency-Key, in: header, value: "pay-dispute-paid-{$inputs.run}" }
+        requestBody: { payload: { amount: 3200, reference: "WIRE-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_due == 0
+          # The 32.00 paid and the 48.00 cancelled.
+          - condition: $response.body#/amount_paid == 8000
+
+  - workflowId: hardware-invoice-paid
+    summary: >-
+      Card readers and onboarding billed on an invoice written by hand: drafted, issued, paid half
+      by a first wire, then marked paid when the rest arrives.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-hw-{$inputs.run}", name: Pizza Planet, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 3 readers at 59.00 = 177.00, taxed 10%: 17.70; onboarding 500.00, untaxed.
+      # Subtotal 677.00, tax 17.70, total 694.70.
+      - stepId: draft
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-hw-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-hw-{$inputs.run}"
+            currency: USD
+            memo: Terminal hardware and onboarding
+            purchase_order: "PO-{$inputs.run}"
+            lines:
+              - { name: Card reader, quantity: "3", unit_price: "59", tax_rate: "10" }
+              - { name: Onboarding, description: Two remote sessions, quantity: "1", unit_price: "500" }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "draft"
+          - condition: $response.body#/type == "one_off"
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/lines/0/amount == 17700
+          - condition: $response.body#/lines/0/tax == 1770
+          - condition: $response.body#/lines/1/tax == 0
+          - condition: $response.body#/subtotal == 67700
+          - condition: $response.body#/tax == 1770
+          - condition: $response.body#/total == 69470
+        outputs:
+          id: $response.body#/id
+      - stepId: finalize
+        operationId: finalize_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-hw-finalize-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/amount_due == 69470
+          - condition: $response.body#/payment_status == "unpaid"
+      - stepId: first-wire
+        operationId: record_invoice_payment
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-hw-wire-1-{$inputs.run}" }
+        requestBody: { payload: { amount: 30000, reference: "WIRE-1-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "partially_paid"
+          - condition: $response.body#/amount_paid == 30000
+          # 694.70 - 300.00 = 394.70.
+          - condition: $response.body#/amount_due == 39470
+          - condition: $response.body#/payments/length == 1
+      - stepId: first-wire-retried
+        description: The same key never records the wire twice.
+        operationId: record_invoice_payment
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-hw-wire-1-{$inputs.run}" }
+        requestBody: { payload: { amount: 30000, reference: "WIRE-1-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.header.Idempotent-Replayed == "true"
+          - condition: $response.body#/amount_due == 39470
+      - stepId: rest-arrives
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-hw-wire-2-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-2-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_due == 0
+          - condition: $response.body#/amount_paid == 69470
+          - condition: $response.body#/payments/length == 2
+          - condition: $response.body#/payments/1/amount == 39470
+      - stepId: paid-invoices
+        operationId: list_invoices
+        parameters:
+          - { name: customer, in: query, value: "pay-hw-{$inputs.run}" }
+          - { name: payment_status, in: query, value: [paid] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 69470
+
+  - workflowId: void-mistaken-invoice
+    summary: >-
+      Chargeback fees invoiced to the wrong merchant are voided: the invoice collects nothing more,
+      and neither a payment nor a credit note is taken on it.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-void-{$inputs.run}", name: Wrong Merchant, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 2 chargebacks at 15.00: 30.00, issued at once.
+      - stepId: issued
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-void-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-void-{$inputs.run}"
+            status: finalized
+            lines: [{ name: Chargeback fee, quantity: "2", unit_price: "15" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/total == 3000
+        outputs:
+          id: $response.body#/id
+      - stepId: void
+        operationId: void_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-void-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "void"
+      - stepId: credit-note-refused
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-void-note-{$inputs.run}" }]
+        requestBody: { payload: { invoice: $steps.issued.outputs.id, type: credit_to_balance } }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "invoice_not_finalized"
+      - stepId: voided-listed
+        operationId: list_invoices
+        parameters:
+          - { name: customer, in: query, value: "pay-void-{$inputs.run}" }
+          - { name: status, in: query, value: [void] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+      - stepId: payment-refused
+        description: A voided invoice is no longer issued; recording a payment on it is a state refusal.
+        operationId: record_invoice_payment
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-void-payment-{$inputs.run}" }
+        requestBody: { payload: { amount: 3000 } }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "invoice_not_finalized"
+
+  - workflowId: negotiated-rate-estimate-licensed
+    summary: >-
+      Before a large payment, the platform asks what fee it would add at the merchant's negotiated
+      rate (usage costs: needs the organization's plan).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: volume-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-est-volume-{$inputs.run}"
+            name: Card volume
+            event_code: "pay_est_charge_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: amount
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transactions-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "pay-est-transactions-{$inputs.run}"
+            name: Card transactions
+            event_code: "pay_est_charge_{$inputs.run}"
+            aggregation: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: processing-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-est-processing-{$inputs.run}", name: Card processing } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: transaction-fee-product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-est-transaction-fee-{$inputs.run}", name: Transaction fee } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pay-est-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: "pay-est-processing-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-est-volume-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: percentage, percent: "2.9" } }]
+                - product: "pay-est-transaction-fee-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "pay-est-transactions-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, model: { type: per_unit, unit_price: "0.30" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pay-est-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-est-{$inputs.run}", name: Umbrella Retail, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-est-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-est-{$inputs.run}"
+            plan: "pay-est-standard-{$inputs.run}"
+            external_id: "pay-est-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            charges:
+              override:
+                - { charge: "pay-est-processing-{$inputs.run}", price: { type: percentage, percent: "2.2" } }
+                - { charge: "pay-est-transaction-fee-{$inputs.run}", price: { type: per_unit, unit_price: "0.15" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # A 200.00 payment: 2.2% is 4.40, plus 0.15; nothing is ingested.
+      - stepId: estimate
+        operationId: estimate_subscription_usage
+        parameters: [{ name: id_or_external_id, in: path, value: "pay-est-{$inputs.run}" }]
+        requestBody:
+          payload: { code: "pay_est_charge_{$inputs.run}", properties: { amount: 200 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/length == 2
+          - condition: $response.body#/complete == true
+          - condition: $response.body#/totals/0/currency == "USD"
+          - condition: $response.body#/totals/0/amount_decimal == "4.55"

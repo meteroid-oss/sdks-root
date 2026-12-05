@@ -1,0 +1,168 @@
+# A throwaway Meteroid the scenarios run against: the `tip` images (or METEROID_VERSION), with the
+# deploy compose's settings (enterprise `docker/deploy/docker-compose.yml`), an instance and API key
+# bootstrapped on start, and no volumes. Start it with `up.sh`, which also gets the key.
+#
+#   TEST_CLOCK_ENABLED=true             the test clock, for the `clock-…` workflows
+#   LICENSE_ACTIVATION_CODE=…           an ephemeral license from Meteroid's issuer (`up.sh` passes it):
+#                                       needed by the clock and by the `-licensed` workflows
+#
+# Docker Hub images come through mirror.gcr.io, which doesn't rate-limit pulls.
+name: meteroid-scenarios
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 5m, max-file: "2" }
+
+x-meteroid: &meteroid
+  JWT_SECRET: scenarios-jwt-secret
+  INTERNAL_API_SECRET: scenarios-internal-secret
+  SECRETS_CRYPT_KEY: "00000000000000000000000000000000"
+  DATABASE_URL: postgres://meteroid:secret@db:5432/meteroid?sslmode=disable
+  METEROID_API_LISTEN_ADDRESS: 0.0.0.0:50061
+  METEROID_REST_API_LISTEN_ADDRESS: 0.0.0.0:8084
+  METEROID_API_EXTERNAL_URL: http://meteroid-api:50061
+  METEROID_REST_API_EXTERNAL_URL: http://localhost:8084
+  METEROID_PUBLIC_URL: http://localhost:3000
+  METERING_API_LISTEN_ADDRESS: 0.0.0.0:50062
+  METERING_API_EXTERNAL_URL: http://metering-api:50062
+  KAFKA_BOOTSTRAP_SERVERS: redpanda:29092
+  KAFKA_RAW_TOPIC: meteroid-events-raw
+  CLICKHOUSE_HTTP_ADDRESS: http://clickhouse:8123
+  CLICKHOUSE_TCP_ADDRESS: clickhouse:9000
+  CLICKHOUSE_DATABASE: meteroid
+  CLICKHOUSE_USERNAME: default
+  CLICKHOUSE_PASSWORD: default
+  CLICKHOUSE_CLUSTER_NAME: meteroid
+  REDIS_URL: redis://redis:6379
+  # Redis turns rate limits on: a sandbox key gets 25 requests/s by default, which runners sharing
+  # an instance go over (Respect doesn't retry a 429).
+  RATE_LIMIT_GRPC_RPM: "100000"
+  RATE_LIMIT_REST_NO_PROD_RPS: "10000"
+  RATE_LIMIT_REST_PROD_RPS: "10000"
+  RATE_LIMIT_REST_NON_PROD_METERING_RPS: "10000"
+  RATE_LIMIT_REST_PROD_METERING_RPS: "10000"
+  RATE_LIMIT_REST_NON_PROD_USAGE_COSTS_RPM: "100000"
+  RATE_LIMIT_REST_PROD_USAGE_COSTS_RPM: "100000"
+  OBJECT_STORE_URI: file:///data/object-store
+  TELEMETRY_TRACING_ENABLED: "false"
+  TELEMETRY_METRICS_ENABLED: "false"
+  METEROID_TELEMETRY: "off"
+  METEROID_DEPLOYMENT: docker-compose
+  # The worker and metering need it too: metering accepts events at the clock's present.
+  TEST_CLOCK_ENABLED: ${TEST_CLOCK_ENABLED:-false}
+  # The issuer LICENSE_ACTIVATION_CODE is redeemed against (production's by default).
+  LICENSE_SERVER_URL: ${LICENSE_SERVER_URL:-https://api.meteroid.com}
+
+services:
+  db:
+    image: ghcr.io/meteroid-oss/meteroid-postgres:18.3-standard
+    user: postgres
+    environment: [POSTGRES_USER=meteroid, POSTGRES_PASSWORD=secret, POSTGRES_DB=meteroid]
+    command: [postgres, -c, wal_level=logical, -c, max_connections=200]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -d meteroid -U meteroid"], interval: 2s, retries: 60 }
+    logging: *logging
+
+  clickhouse:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.6.2-alpine
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: default
+      CLICKHOUSE_DB: meteroid
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      # The deploy compose's: a one-node `meteroid` cluster with an embedded Keeper.
+      - ./clickhouse/config.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/named-collections.xml:ro
+    healthcheck: { test: "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1", interval: 2s, retries: 150 }
+    logging: *logging
+
+  redpanda:
+    image: mirror.gcr.io/redpandadata/redpanda:v23.3.1
+    command:
+      - redpanda start
+      - --smp 1
+      - --memory 1G
+      - --overprovisioned
+      - --node-id 0
+      - --kafka-addr INTERNAL://0.0.0.0:29092
+      - --advertise-kafka-addr INTERNAL://redpanda:29092
+    healthcheck: { test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"], interval: 3s, retries: 40 }
+    logging: *logging
+
+  topics:
+    image: mirror.gcr.io/redpandadata/redpanda:v23.3.1
+    depends_on: { redpanda: { condition: service_healthy } }
+    entrypoint: [bash, -c, "rpk topic create meteroid-events-raw --brokers redpanda:29092 || true"]
+    restart: "no"
+    logging: *logging
+
+  redis:
+    image: mirror.gcr.io/library/redis:8-alpine
+    logging: *logging
+
+  # The named volume is created owned by root; the Meteroid images run as a non-root user, so
+  # without this the worker can't store invoice PDFs (and the test clock waits on each one).
+  object-store-init:
+    image: mirror.gcr.io/library/redis:8-alpine
+    entrypoint: [chmod, "777", /data/object-store]
+    volumes: [object-store:/data/object-store]
+    restart: "no"
+    logging: *logging
+
+  meteroid-api:
+    image: ghcr.io/meteroid-oss/meteroid-api:${METEROID_VERSION:-tip}
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+      topics: { condition: service_completed_successfully }
+      object-store-init: { condition: service_completed_successfully }
+    ports: ["${METEROID_PORT:-8084}:8084"]
+    environment:
+      <<: *meteroid
+      INSTANCE_BOOTSTRAP_ENABLED: "true"
+      INSTANCE_BOOTSTRAP_EMAIL: scenarios@meteroid.test
+      INSTANCE_BOOTSTRAP_PASSWORD: scenarios-password-1!
+      # Written once the instance exists: METEROID_API_KEY=… (the image runs as a non-root user,
+      # so `up.sh` makes ./out writable).
+      INSTANCE_BOOTSTRAP_OUTPUT_PATH: /out/bootstrap.env
+    env_file:
+      # LICENSE_ACTIVATION_CODE, when `up.sh` has one: the worker redeems it, the API then loads
+      # the license it stored.
+      - { path: ./out/license.env, required: false }
+    volumes:
+      - ./out:/out
+      - object-store:/data/object-store
+    healthcheck:
+      test: ["CMD", "/bin/grpc_health_probe", "-addr=:50061"]
+      interval: 2s
+      retries: 300
+    logging: *logging
+
+  meteroid-worker:
+    image: ghcr.io/meteroid-oss/meteroid-worker:${METEROID_VERSION:-tip}
+    depends_on: { meteroid-api: { condition: service_healthy } }
+    environment: *meteroid
+    env_file:
+      - { path: ./out/license.env, required: false }
+    restart: on-failure
+    volumes: [object-store:/data/object-store]
+    logging: *logging
+
+  metering-api:
+    image: ghcr.io/meteroid-oss/metering-api:${METEROID_VERSION:-tip}
+    depends_on:
+      clickhouse: { condition: service_healthy }
+      topics: { condition: service_completed_successfully }
+      meteroid-api: { condition: service_healthy }
+    environment: *meteroid
+    # ClickHouse's entrypoint runs a temporary server to create the database, so it can answer its
+    # healthcheck before the real one listens: metering's migrations then retry.
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "/bin/grpc_health_probe", "-addr=:50062"]
+      interval: 2s
+      retries: 150
+    logging: *logging
+
+volumes:
+  object-store:

@@ -1,0 +1,60 @@
+<clickhouse>
+  <!-- enterprise's docker/deploy/volume/clickhouse/config.xml, with Keeper on IPv4 (127.0.0.1) and
+       logs on stdout: hosts with and without IPv6 (CI runners, sandboxes) both start it. -->
+  <!-- Ensure clickhouse logs errors to stdout, instad of to an error file. Error files in exited containers are difficult to debug -->
+  <!-- Warnings and errors to stdout, so `docker compose logs` shows why it didn't start. -->
+  <logger>
+      <level>warning</level>
+      <log>/dev/null</log>
+      <errorlog>/dev/null</errorlog>
+      <console>1</console>
+  </logger>
+  <!-- Embedded Keeper (single node, no separate ZooKeeper needed) -->
+  <keeper_server>
+    <!-- Without IPv6 the raft listener fails on `::`; with it, `localhost` may resolve to ::1. -->
+    <enable_ipv6>false</enable_ipv6>
+    <tcp_port>9181</tcp_port>
+    <server_id>1</server_id>
+    <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+    <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+    <coordination_settings>
+      <operation_timeout_ms>10000</operation_timeout_ms>
+      <session_timeout_ms>30000</session_timeout_ms>
+      <raft_logs_level>warning</raft_logs_level>
+    </coordination_settings>
+    <raft_configuration>
+      <server>
+        <id>1</id>
+        <hostname>127.0.0.1</hostname>
+        <port>9234</port>
+      </server>
+    </raft_configuration>
+  </keeper_server>
+
+  <!-- Point ClickHouse at the embedded Keeper -->
+  <zookeeper>
+    <node>
+      <host>127.0.0.1</host>
+      <port>9181</port>
+    </node>
+  </zookeeper>
+
+  <!-- Single-node cluster -->
+  <remote_servers>
+    <meteroid>
+      <shard>
+        <replica>
+          <host>127.0.0.1</host>
+          <port>9000</port>
+        </replica>
+      </shard>
+    </meteroid>
+  </remote_servers>
+
+  <!-- Macros substituted in ReplicatedMergeTree paths and ON CLUSTER DDL -->
+  <macros>
+    <cluster>meteroid</cluster>
+    <shard>1</shard>
+    <replica>replica-1</replica>
+  </macros>
+</clickhouse>

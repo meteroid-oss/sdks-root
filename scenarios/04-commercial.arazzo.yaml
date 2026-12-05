@@ -1,0 +1,265 @@
+arazzo: 1.0.1
+info:
+  title: Upgrades, entitlements and commercial levers
+  version: 0.1.0
+  description: >
+    Two tiers of a plan gating a feature, an upgrade previewed then applied, an add-on bought with a
+    subscription, a coupon redeemed on one, and promotional credit granted to a customer.
+    Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  - workflowId: upgrade-unlocks-feature
+    summary: Starter has no SSO, Pro has it; upgrading mid-period unlocks it at once.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "app-{$inputs.run}", name: App } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: feature
+        operationId: create_feature
+        requestBody:
+          payload: { code: "sso_{$inputs.run}", name: SSO, type: { type: boolean } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: starter
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "starter-{$inputs.run}"
+            name: Starter
+            draft:
+              currency: USD
+              charges:
+                - product: "app-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "20" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-starter
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "starter-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: pro
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pro-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "app-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+              entitlements:
+                - { feature: "sso_{$inputs.run}", value: { type: "on" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish-pro
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pro-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "upgrade-{$inputs.run}", name: Upgrade Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "upgrade-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "upgrade-{$inputs.run}"
+            plan: "starter-{$inputs.run}"
+            external_id: "upgrade-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 2000
+      - stepId: sso-denied
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "upgrade-{$inputs.run}" }]
+        requestBody: { payload: { feature: "sso_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+      - stepId: preview-upgrade
+        operationId: preview_plan_change
+        parameters: [{ name: id_or_external_id, in: path, value: "upgrade-{$inputs.run}" }]
+        requestBody: { payload: { plan: "pro-{$inputs.run}", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/subscription_after/mrr/amount == 10000
+      - stepId: upgrade
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "upgrade-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "upgrade-change-{$inputs.run}" }
+        requestBody: { payload: { plan: "pro-{$inputs.run}", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+      - stepId: sso-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "upgrade-{$inputs.run}" }]
+        requestBody: { payload: { feature: "sso_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+
+  - workflowId: add-on-and-coupon
+    summary: A subscription bought with an add-on and a 20% coupon.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: base-product
+        operationId: create_product
+        requestBody: { payload: { code: "base-{$inputs.run}", name: Base } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: support-product
+        operationId: create_product
+        requestBody: { payload: { code: "support-{$inputs.run}", name: Support } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: add-on
+        operationId: create_add_on
+        requestBody:
+          payload:
+            code: "priority-support-{$inputs.run}"
+            name: Priority support
+            charge:
+              product: "support-{$inputs.run}"
+              preset: flat_fee
+              prices: [{ currency: USD, cadence: monthly, model: { type: flat, price: "50" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "business-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "base-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "200" } }]
+              add_ons: [{ add_on: "priority-support-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "business-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: coupon
+        operationId: create_coupon
+        requestBody:
+          payload:
+            code: "WELCOME20-{$inputs.run}"
+            discount: { type: percentage, percent: "20" }
+            duration: { type: months, months: 3 }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "addon-{$inputs.run}", name: Add-on Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # (200 + 50) × 80% = 200 billed now; MRR excludes the coupon: 250.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "addon-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "addon-{$inputs.run}"
+            plan: "business-{$inputs.run}"
+            add_ons: [{ add_on: "priority-support-{$inputs.run}" }]
+            coupons: ["WELCOME20-{$inputs.run}"]
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/add_ons/length == 1
+          - condition: $response.body#/coupons/length == 1
+        outputs:
+          id: $response.body#/id
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/subtotal == 25000
+          - condition: $response.body#/data/0/discount == 5000
+          - condition: $response.body#/data/0/total == 20000
+
+  - workflowId: promotional-credit
+    summary: Promotional credit granted to a customer pays its next invoice first.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "hosting-{$inputs.run}", name: Hosting } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "hosting-{$inputs.run}"
+            name: Hosting
+            draft:
+              currency: USD
+              charges:
+                - product: "hosting-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "80" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "hosting-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "credit-{$inputs.run}", name: Credit Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: grant
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "credit-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "credit-grant-{$inputs.run}" }
+        requestBody: { payload: { amount: 3000, type: promotional, reason: Welcome credit } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # 80 billed, 30 of it paid by the promotional credit: 50 left to pay.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "credit-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "credit-{$inputs.run}"
+            plan: "hosting-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/0/subtotal == 8000
+          - condition: $response.body#/data/0/promotional_credits == 3000
+          - condition: $response.body#/data/0/amount_due == 5000
