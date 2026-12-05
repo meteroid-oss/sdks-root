@@ -62,6 +62,14 @@ allprojects {
   }
 }
 EOF
+    # Plugins first, retried: both repositories have failed to serve one on some runners for a few
+    # minutes. Once resolved, they are in Gradle's cache; the tests themselves run once.
+    for attempt in 1 2 3; do
+      gradle --no-daemon --quiet --init-script "$here/gradle-plugins.init.gradle" help && break
+      [ "$attempt" = 3 ] && exit 1
+      echo "::warning::Gradle could not resolve its plugins (attempt $attempt); retrying in 30s" >&2
+      sleep 30
+    done
     gradle --no-daemon --stacktrace --init-script "$here/gradle-plugins.init.gradle" --init-script "$init" test
     ;;
   csharp)
