@@ -8,7 +8,9 @@ info:
     trial before the schedule, the schedule edited on a live subscription, a quote carrying its
     schedule and term into the subscription it converts to, a catalog offer given mid-phase, and
     the contract term's cancellation rules: a lock-in, an early-termination fee, renewal and its
-    opt-out notice. The subscriptions start today, monthly; phases count from the billing start.
+    opt-out notice. The subscriptions start today, monthly, unless said; phases count from the
+    billing start. A phase at offset 0 that only sets prices and seat floors is the subscription's
+    own prices, not a phase of its timeline; one with promotions or add-ons is listed too.
     Amounts are in cents.
 sourceDescriptions:
   - name: meteroid
@@ -23,6 +25,13 @@ components:
       properties:
         api_key: { type: string, format: password }
         run: { type: string, description: Unique per run; suffixes every code and external id. }
+    dated:
+      type: object
+      required: [api_key, run, months_ago_2]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        months_ago_2: { type: string, format: date, description: The first day of the month two months ago. }
 
 workflows:
   # ---------------------------------------------------------------------------------------------
@@ -117,11 +126,14 @@ workflows:
                 promotions:
                   - { type: discount, discount: { type: percentage, percent: "50" }, months: 1 }
                   - { type: entitlement, feature: "ct_ramp_sso_{$inputs.run}", value: { type: "on" } }
+              # Each later phase states its floor too: one left out would read as none.
               - offset_months: 3
                 label: Standard
+                min_seats: [{ managed_quantity: ct_seats, seats: "10" }]
               - offset_months: 6
                 label: Scale
                 plan: { plan: "ct-ramp-scale-{$inputs.run}" }
+                min_seats: [{ managed_quantity: ct_seats, seats: "10" }]
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/status == "active"
@@ -132,10 +144,9 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
+          # Launch is listed for its promotions; its seat price and floor are the subscription's own.
           - condition: $response.body#/phases/length == 3
           - condition: $response.body#/phases/0/label == "Launch"
-          - condition: $response.body#/phases/0/charges/0/price == "20"
-          - condition: $response.body#/phases/0/min_seats/0/seats == "10"
           - condition: $response.body#/phases/0/promotions/length == 2
           - condition: $response.body#/phases/1/label == "Standard"
           - condition: $response.body#/phases/2/label == "Scale"
@@ -221,16 +232,18 @@ workflows:
         outputs:
           id: $response.body#/id
           trial_end: $response.body#/trial/end_date
-      # The schedule starts when billing does: the trial's end.
+      # The schedule counts from the trial's end: 5 seats at 20 for a month, then at 40.
       - stepId: timeline
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-trial-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 2
-          - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.trial_end
-          - condition: $response.body#/phases/0/charges/0/price == "20"
-          - condition: $response.body#/phases/1/label == "List"
+          - condition: $response.body#/phases/length == 1
+          - condition: $response.body#/phases/0/label == "List"
+          - condition: $response.body#/phases/0/charges/0/price == "40"
+          - condition: $response.body#/projection/invoices/0/date == $steps.subscribe.outputs.trial_end
+          - condition: $response.body#/projection/invoices/0/total == 10000
+          - condition: $response.body#/projection/invoices/1/total == 20000
       # The trial bills nothing.
       - stepId: no-invoice-yet
         operationId: list_invoices
@@ -243,7 +256,8 @@ workflows:
   - workflowId: contract-timeline-edit-licensed
     summary: >-
       A running subscription's schedule is previewed, refused as one batch, then edited under an
-      idempotency key: a ramp from its next renewal and a 12-month term (needs a license).
+      idempotency key: a new price from its next renewal and a term to a year from today (needs a
+      license).
     inputs: { $ref: "#/components/inputs/run" }
     x-security:
       - schemeName: bearer_auth
@@ -283,18 +297,23 @@ workflows:
             plan: "ct-edit-{$inputs.run}"
             external_id: "ct-edit-{$inputs.run}"
             invoicing: { charge_automatically: false }
+            phases: [{ offset_months: 1, label: List, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "300" }] }]
         successCriteria: [{ condition: $statusCode == 201 }]
         outputs:
           renewal: $response.body#/current_period/end
+      # A timeline edit names the plan's charge by its id, which only a phase of the timeline shows.
       - stepId: before
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 0
+          - condition: $response.body#/phases/length == 1
+          - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.renewal
           - condition: $response.body#/term == null
         outputs:
           total: $response.body#/projection/total
+          charge: $response.body#/phases/0/charges/0/plan_charge
+          year_end: $response.body#/projection/end_date
       - stepId: preview
         operationId: preview_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
@@ -303,19 +322,20 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/projection/total != $steps.before.outputs.total
         outputs:
           total: $response.body#/projection/total
       # A preview writes nothing.
-      - stepId: still-none
+      - stepId: still-list
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 0
+          - condition: $response.body#/phases/0/label == "List"
+          - condition: $response.body#/projection/total == $steps.before.outputs.total
       # A term ending in the past is refused, and the whole batch with it: the ramp too.
       - stepId: refused-batch
         operationId: edit_subscription_phases
@@ -327,7 +347,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
               - { type: set_term, term: { term_end: "2000-01-01", auto_renew: false } }
         successCriteria:
           - condition: $statusCode == 422
@@ -336,7 +356,8 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 0
+          - condition: $response.body#/phases/0/label == "List"
+          - condition: $response.body#/term == null
       - stepId: edit
         operationId: edit_subscription_phases
         parameters:
@@ -347,15 +368,15 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
-              - { type: set_term, term: { term_end: $steps.subscribe.outputs.renewal, auto_renew: true, renewal_months: 12, notice_days: 0 } }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
+              - { type: set_term, term: { term_end: $steps.before.outputs.year_end, auto_renew: true, renewal_months: 12, notice_days: 0 } }
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/phases/length == 1
           - condition: $response.body#/phases/0/label == "Year 1 price"
           - condition: $response.body#/phases/0/charges/0/price == "360"
           - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.renewal
-          - condition: $response.body#/term/term_end == $steps.subscribe.outputs.renewal
+          - condition: $response.body#/term/term_end == $steps.before.outputs.year_end
           - condition: $response.body#/projection/total == $steps.preview.outputs.total
       # The same key replays the edit, applied once.
       - stepId: replay
@@ -368,8 +389,8 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "360" }] }
-              - { type: set_term, term: { term_end: $steps.subscribe.outputs.renewal, auto_renew: true, renewal_months: 12, notice_days: 0 } }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
+              - { type: set_term, term: { term_end: $steps.before.outputs.year_end, auto_renew: true, renewal_months: 12, notice_days: 0 } }
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.header.Idempotent-Replayed == "true"
@@ -485,10 +506,12 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: $steps.converted.outputs.subscription }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 2
-          - condition: $response.body#/phases/0/label == "Onboarding"
-          - condition: $response.body#/phases/0/charges/0/price == "500"
-          - condition: $response.body#/phases/1/label == "Full price"
+          # Onboarding prices the subscription: 500 + 20 x 50; full price from month six: 1000 + 20 x 50.
+          - condition: $response.body#/phases/length == 1
+          - condition: $response.body#/phases/0/label == "Full price"
+          - condition: $response.body#/phases/0/charges/0/price == "1000"
+          - condition: $response.body#/projection/invoices/0/total == 150000
+          - condition: $response.body#/projection/invoices/6/total == 200000
           - condition: $response.body#/term/auto_renew == true
           - condition: $response.body#/term/notice_days == 30
 
@@ -576,8 +599,9 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 2
-          - condition: $response.body#/phases/0/charges/0/price == "200"
+          - condition: $response.body#/phases/length == 1
+          - condition: $response.body#/phases/0/label == "List"
+          - condition: $response.body#/phases/0/charges/0/price == "400"
       - stepId: apply-again
         operationId: apply_subscription_offer
         parameters:
@@ -654,7 +678,8 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
         requestBody: { payload: { when: { type: immediate } } }
         successCriteria:
-          - condition: $statusCode == 409 || $statusCode == 422
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
       - stepId: cancel-now
         operationId: cancel_subscription
         parameters:
@@ -662,7 +687,7 @@ workflows:
           - { name: Idempotency-Key, in: header, value: "ct-lock-cancel-now-{$inputs.run}" }
         requestBody: { payload: { when: { type: immediate }, reason: Budget cut } }
         successCriteria:
-          - condition: $statusCode == 409 || $statusCode == 422
+          - condition: $statusCode == 409
       - stepId: cancel-at-period-end
         operationId: cancel_subscription
         parameters:
@@ -670,7 +695,7 @@ workflows:
           - { name: Idempotency-Key, in: header, value: "ct-lock-cancel-at-period-end-{$inputs.run}" }
         requestBody: { payload: { when: { type: period_end }, reason: Budget cut } }
         successCriteria:
-          - condition: $statusCode == 409 || $statusCode == 422
+          - condition: $statusCode == 409
       - stepId: cancel-at-term-end
         operationId: cancel_subscription
         parameters:
@@ -751,13 +776,17 @@ workflows:
         parameters: [{ name: id, in: path, value: $steps.cancel-now.outputs.invoice }]
         successCriteria:
           - condition: $statusCode == 200
+          - condition: $response.body#/total == 30000
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/name == "Early termination fee"
+          - condition: $response.body#/lines/0/billing == "one_time"
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: contract-opt-out-notice-licensed
     summary: >-
-      A one-month renewing term with 30 days' notice: its opt-out deadline has passed, so turning
-      renewal off needs a recorded waiver (needs a license).
-    inputs: { $ref: "#/components/inputs/run" }
+      A 3-month renewing term with 45 days' notice, started two months ago: its opt-out deadline
+      has passed, so turning renewal off needs a recorded waiver (needs a license).
+    inputs: { $ref: "#/components/inputs/dated" }
     x-security:
       - schemeName: bearer_auth
         values: { token: $inputs.api_key }
@@ -795,8 +824,9 @@ workflows:
             customer: "ct-notice-{$inputs.run}"
             plan: "ct-notice-{$inputs.run}"
             external_id: "ct-notice-{$inputs.run}"
+            start_date: $inputs.months_ago_2
             invoicing: { charge_automatically: false }
-            term: { term_months: 1, auto_renew: true, notice_days: 30 }
+            term: { term_months: 3, auto_renew: true, notice_days: 45 }
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: timeline
         operationId: get_subscription_phases
@@ -804,7 +834,7 @@ workflows:
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/term/auto_renew == true
-          - condition: $response.body#/term/notice_days == 30
+          - condition: $response.body#/term/notice_days == 45
         outputs:
           term_end: $response.body#/term/term_end
       - stepId: opt-out-late
@@ -816,7 +846,8 @@ workflows:
           payload:
             ops: [{ type: set_term, term: { term_end: $steps.timeline.outputs.term_end, auto_renew: false } }]
         successCriteria:
-          - condition: $statusCode == 422
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
       - stepId: opt-out-waived
         operationId: edit_subscription_phases
         parameters:
