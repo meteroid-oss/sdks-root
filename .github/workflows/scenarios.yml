@@ -120,6 +120,12 @@ jobs:
         run: |
           curl -fsSL "https://raw.githubusercontent.com/meteroid-oss/perseid/v$PERSEID_VERSION/install.sh" | sh
           "$PERSEID_INSTALL/perseid" generate ${{ matrix.language }} --out out
+          # The tests don't publish: without the Maven Central publishing plugin, the build no
+          # longer needs the plugin repositories, which fail to serve it to some runners.
+          if [ "${{ matrix.language }}" = java ]; then
+            sed -i -e '/com\.vanniktech\.maven\.publish/d' -e '/^mavenPublishing {/,/^}/d' out/java/build.gradle
+            ! grep -q 'vanniktech\|mavenPublishing' out/java/build.gradle
+          fi
 
       - if: steps.gate.outputs.run == 'true' && matrix.language == 'typescript'
         uses: actions/setup-node@v5
