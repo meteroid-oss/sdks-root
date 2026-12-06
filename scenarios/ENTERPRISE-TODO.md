@@ -12,13 +12,14 @@ is synced from `e5fde542`, with the scenarios that use the new API (`17-contract
 
 ## Unblocks CI
 
-### 0. Test license: add `retention`
+### 0. Test license: every gate
 
-The test activation code doesn't grant the cancellation flow: every retention configuration call
-(`create_retention_offer`, …) answers `403 feature_not_available` "The cancellation flow is not
-included in your plan", so `18-self-serve`'s `retention-flow-setup-licensed` fails.
-
-- **Do:** add the `retention` gate to that code's entitlements in the license issuer.
+The scenarios run licensed by the test activation code (`METEROID_TEST_LICENSE_ACTIVATION_CODE`)
+and touch most gates. One left out answers `403 feature_not_available` and fails its workflows.
+Give the code every gate (the top tier), so a new one doesn't silently break CI. Those the
+scenarios hit today: `contract_terms`, `enforced_terms` (lock-in, termination fee; formerly
+`contract_terms_full`), `multiple_phases`, `auto_top_ups`, `budgets` (spend limits),
+`minimum_commitments`, `retention` (cancellation flow), `portal_self_service`.
 
 ### 1. ~~Test license: add contract terms~~ (done 2026-12-05)
 
