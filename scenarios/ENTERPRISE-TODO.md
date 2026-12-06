@@ -5,7 +5,7 @@ found to do in `meteroid-oss/enterprise`. Items 1 to 12 were found on `main` at 
 enterprise #979 (merged 2026-12-05, on `main` at `e5fde542`) closed all of them but item 8. Paths
 are relative to the enterprise repo; `meteroid-rest` is `modules/meteroid/crates/meteroid-rest`.
 
-**Open: item 0 (license) and item 8.** Everything else is done and in the `tip` images; sdks-root's `openapi.json`
+**Open: item 0 (license).** Item 8 is fixed in v2.4.0. Everything else is done and in the `tip` images; sdks-root's `openapi.json`
 is synced from `e5fde542`, with the scenarios that use the new API (`17-contracts`, `18-self-serve`).
 
 ---
@@ -95,7 +95,7 @@ phases can't have prices scheduled through v2.
   (and `Charge`) its id.
 - **Scenario:** `contract-timeline-edit-licensed` creates a phase just to read the id.
 
-### 8. A phase at offset 0 disappears from the timeline (open)
+### 8. ~~A phase at offset 0 disappears from the timeline~~ (done by v2.4.0)
 
 A phase at offset 0 that only sets prices and seat floors becomes the subscription's own rows
 (R-193, `written_as_phases`), and its `label` is dropped. A client sends "Launch" then "List" and

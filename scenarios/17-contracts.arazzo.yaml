@@ -9,8 +9,7 @@ info:
     schedule and term into the subscription it converts to, a catalog offer given mid-phase, and
     the contract term's cancellation rules: a lock-in, an early-termination fee, renewal and its
     opt-out notice. The subscriptions start today, monthly, unless said; phases count from the
-    billing start. A phase at offset 0 that only sets prices and seat floors is the subscription's
-    own prices, not a phase of its timeline; one with promotions or add-ons is listed too.
+    billing start; the first, at offset 0, is listed like the others, from the billing start.
     Amounts are in cents.
 sourceDescriptions:
   - name: meteroid
@@ -144,9 +143,10 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          # Launch is listed for its promotions; its seat price and floor are the subscription's own.
           - condition: $response.body#/phases/length == 3
           - condition: $response.body#/phases/0/label == "Launch"
+          - condition: $response.body#/phases/0/charges/0/price == "20"
+          - condition: $response.body#/phases/0/min_seats/0/seats == "10"
           - condition: $response.body#/phases/0/promotions/length == 2
           - condition: $response.body#/phases/1/label == "Standard"
           - condition: $response.body#/phases/2/label == "Scale"
@@ -238,9 +238,12 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-trial-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 1
-          - condition: $response.body#/phases/0/label == "List"
-          - condition: $response.body#/phases/0/charges/0/price == "40"
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/label == "Launch"
+          - condition: $response.body#/phases/0/charges/0/price == "20"
+          - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.trial_end
+          - condition: $response.body#/phases/1/label == "List"
+          - condition: $response.body#/phases/1/charges/0/price == "40"
           - condition: $response.body#/projection/invoices/0/date == $steps.subscribe.outputs.trial_end
           - condition: $response.body#/projection/invoices/0/total == 10000
           - condition: $response.body#/projection/invoices/1/total == 20000
@@ -506,10 +509,12 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: $steps.converted.outputs.subscription }]
         successCriteria:
           - condition: $statusCode == 200
-          # Onboarding prices the subscription: 500 + 20 x 50; full price from month six: 1000 + 20 x 50.
-          - condition: $response.body#/phases/length == 1
-          - condition: $response.body#/phases/0/label == "Full price"
-          - condition: $response.body#/phases/0/charges/0/price == "1000"
+          # Onboarding, 500 + 20 x 50; full price from month six: 1000 + 20 x 50.
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/label == "Onboarding"
+          - condition: $response.body#/phases/0/charges/0/price == "500"
+          - condition: $response.body#/phases/1/label == "Full price"
+          - condition: $response.body#/phases/1/charges/0/price == "1000"
           - condition: $response.body#/projection/invoices/0/total == 150000
           - condition: $response.body#/projection/invoices/6/total == 200000
           - condition: $response.body#/term/auto_renew == true
@@ -601,9 +606,11 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 1
-          - condition: $response.body#/phases/0/label == "List"
-          - condition: $response.body#/phases/0/charges/0/price == "400"
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/label == "Launch"
+          - condition: $response.body#/phases/0/charges/0/price == "200"
+          - condition: $response.body#/phases/1/label == "List"
+          - condition: $response.body#/phases/1/charges/0/price == "400"
       - stepId: apply-again
         operationId: apply_subscription_offer
         parameters:
@@ -998,9 +1005,9 @@ workflows:
         successCriteria: [{ condition: $statusCode == 201 }]
         outputs:
           id: $response.body#/id
-      # Launch is listed for its promotion. The first month, 500 + 5 x 20 at half price, is billed
-      # at creation; the projection starts at the next invoice: 500 + 5 x 20 until month three,
-      # then 500 + 5 x 40.
+      # Launch, with its seat price and promotion. The first month, 500 + 5 x 20 at half price,
+      # is billed at creation; the projection starts at the next invoice: 500 + 5 x 20 until
+      # month three, then 500 + 5 x 40.
       - stepId: timeline
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-tpl-{$inputs.run}" }]
@@ -1008,6 +1015,7 @@ workflows:
           - condition: $statusCode == 200
           - condition: $response.body#/phases/length == 2
           - condition: $response.body#/phases/0/label == "Launch"
+          - condition: $response.body#/phases/0/charges/0/price == "20"
           - condition: $response.body#/phases/1/label == "List"
           - condition: $response.body#/term/auto_renew == false
           - condition: $response.body#/term/cancellation/type == "at_term_end"
