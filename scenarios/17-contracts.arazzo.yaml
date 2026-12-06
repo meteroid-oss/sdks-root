@@ -996,8 +996,11 @@ workflows:
             quantities: { ct_seats: "5" }
             invoicing: { charge_automatically: false }
         successCriteria: [{ condition: $statusCode == 201 }]
-      # Launch is listed for its promotion; 500 + 5 x 20 at half price the first month, then
-      # 500 + 5 x 20 until month three, then 500 + 5 x 40.
+        outputs:
+          id: $response.body#/id
+      # Launch is listed for its promotion. The first month, 500 + 5 x 20 at half price, is billed
+      # at creation; the projection starts at the next invoice: 500 + 5 x 20 until month three,
+      # then 500 + 5 x 40.
       - stepId: timeline
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-tpl-{$inputs.run}" }]
@@ -1008,9 +1011,16 @@ workflows:
           - condition: $response.body#/phases/1/label == "List"
           - condition: $response.body#/term/auto_renew == false
           - condition: $response.body#/term/cancellation/type == "at_term_end"
-          - condition: $response.body#/projection/invoices/0/total == 30000
+          - condition: $response.body#/projection/invoices/0/total == 60000
           - condition: $response.body#/projection/invoices/1/total == 60000
-          - condition: $response.body#/projection/invoices/3/total == 70000
+          - condition: $response.body#/projection/invoices/2/total == 70000
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 30000
       # Locked by the plan's term.
       - stepId: cancel-now
         operationId: cancel_subscription
