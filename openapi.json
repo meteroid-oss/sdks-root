@@ -4399,7 +4399,7 @@
           "Customers"
         ],
         "summary": "Create a customer",
-        "description": "Answers the customer created. A company needs a `name`; an individual a `first_name`, a\n`last_name` and a billing country, its `name` made of them. `currency` is one of the\ntenant's, else set by the customer's first subscription, invoice or wallet credit, and fixed\nonce it has one of them; the invoicing entity is the tenant's default unless `invoicing.entity` names\nanother. An `external_id` another customer has is refused (`409 code_taken` at `/external_id`).",
+        "description": "Answers the customer created. A company needs a `name`; an individual a `first_name`, a\n`last_name` and a billing country, its `name` made of them. `currency` is one of the\ntenant's, else set by the customer's first subscription, invoice or wallet credit, and fixed\nonce it has one of them; the invoicing entity is the tenant's default unless `invoicing.entity` names\nanother. An `external_id` another customer has is refused (`409 code_taken` at `/external_id`).\nWith `signup`, the customer is subscribed to a product family's sign-up plan in the same\ntransaction: a plan that cannot sign it up refuses the customer too (`422` under `/signup`).",
         "operationId": "create_customer",
         "requestBody": {
           "content": {
@@ -4491,14 +4491,16 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "`signup` without the portal self-service feature (`feature_not_available`), or with a restricted key that cannot write subscriptions (`forbidden`)"
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
             "description": "The external id names another customer (`code_taken`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
-            "$ref": "#/components/responses/UnprocessableContentWithKey"
+            "$ref": "#/components/responses/UnprocessableContentWithKey",
+            "description": "A field is refused, or the sign-up plan cannot sign the customer up. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -5734,7 +5736,8 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "$ref": "#/components/responses/Conflict",
+            "description": "Another edit of the row went first"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -5831,7 +5834,8 @@
             "description": "Not found, or revoked"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "$ref": "#/components/responses/Conflict",
+            "description": "Another edit of the row went first"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -9524,6 +9528,10 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "The automatic top-up cannot run: the customer has no payment method and none is named, or the credit unit cannot be sold (archived, without a product, or without a price in the customer's currency)"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -18749,6 +18757,110 @@
         "x-meteroid-edition": "oss"
       }
     },
+    "/api/v2/plans/{id_or_code}/draft/phases": {
+      "put": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Set the draft's phase template",
+        "description": "The phases a subscription to the version follows from its billing start, unless its creation\nstates its own (`phases` on `POST /subscriptions`): replaced whole, `[]` removes them. Each\nphase starts `offset_months` after the billing start, a whole number of every period its\ncharges bill on; it names the version's charges by product code or id (`plan_charge`), or\nthose of the plan it or an earlier phase switches to. A seat floor the phase at offset 0 sets\nis restated by each later phase. Subscriptions already created keep their phases; the draft\nwritten again with `PUT …/draft` keeps the template. A plan sold in several currencies takes no\namount (a price, a minimum, an add-on's price): set those on each subscription. Phases, and a\nphase minimum, are features of the organization's plan (`403`).",
+        "operationId": "set_plan_draft_phases",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanPhasesInput"
+              },
+              "example": {
+                "phases": [
+                  {
+                    "offset_months": 0,
+                    "label": "Launch",
+                    "charges": [
+                      {
+                        "plan_charge": "platform",
+                        "price": "39"
+                      }
+                    ]
+                  },
+                  {
+                    "offset_months": 3,
+                    "label": "List price"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The plan with its draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "Phases, or minimum commitments, are not in your plan"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "A phase is refused, at its pointer"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      }
+    },
     "/api/v2/plans/{id_or_code}/draft/publish": {
       "post": {
         "tags": [
@@ -18973,6 +19085,173 @@
         ],
         "x-meteroid-edition": "oss",
         "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/plans/{id_or_code}/draft/term": {
+      "put": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Set the draft's default term",
+        "description": "The contract term a subscription to the version signs, unless its creation states its own\n(`term` on `POST /subscriptions`): its length and renewal a whole number of every period the\nversion's charges bill on, its notice shorter than the term. The draft written again with\n`PUT …/draft` keeps it. Needs contract terms; a lock-in or an early-termination fee, full\ncontract terms (`403`).",
+        "operationId": "set_plan_draft_term",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteTerm"
+              },
+              "example": {
+                "term_months": 12,
+                "auto_renew": true,
+                "notice_days": 30,
+                "cancellation": {
+                  "type": "with_fee",
+                  "fee": {
+                    "type": "percent_of_remaining",
+                    "percent": "50"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The plan with its draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "Contract terms, or lock-ins and early-termination fees, are not in your plan"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "The term does not fit the version's charges, or a field is refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      },
+      "delete": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Remove the draft's default term",
+        "description": "Subscriptions to the version then run until cancelled, unless their creation states a term.",
+        "operationId": "remove_plan_draft_term",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plan with its draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
       }
     },
     "/api/v2/plans/{id_or_code}/unarchive": {
@@ -20538,7 +20817,7 @@
           "Quotes"
         ],
         "summary": "Create a quote",
-        "description": "A draft quote for the customer (its id or its external id) on a published version of a plan\n(by code or id), named as `POST /subscriptions` names a purchase: its option, seat counts,\nlevels, price overrides, own charges, add-ons and coupons, and its price schedule (`phases`)\nand contract `term` (Enterprise). A quote is in its plan's currency.",
+        "description": "A draft quote for the customer (its id or its external id) on a published version of a plan\n(by code or id), named as `POST /subscriptions` names a purchase: its option, seat counts,\nlevels, price overrides, own charges, add-ons and coupons, and its price schedule (`phases`)\nand contract `term` (Enterprise). A quote is in its plan's currency; of a plan that bills\nnothing, in its customer's currency, else the tenant's.",
         "operationId": "create_quote",
         "requestBody": {
           "content": {
@@ -22497,6 +22776,1028 @@
         "x-idempotency": "optional"
       }
     },
+    "/api/v2/retention-offers": {
+      "get": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "List retention offers",
+        "description": "Plan feature.\n\nThe offers the cancel flow can make, newest first; the archived too with\n`include_archived=true`.",
+        "operationId": "list_retention_offers",
+        "parameters": [
+          {
+            "name": "include_archived",
+            "in": "query",
+            "description": "The archived too, after the live; false by default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant's retention offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOfferList"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidParameter"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      },
+      "post": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Create a retention offer",
+        "description": "Plan feature.\n\nAn offer the cancel flow makes for the reasons naming it: a discount coupon, a plan change, an\noffer of the catalog, or a call from the team.",
+        "operationId": "create_retention_offer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRetentionOffer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOfferDefinition"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "The cancellation flow is not included in the plan"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentWithKey",
+            "description": "A field is refused: its target missing, of another kind, not found, archived or not sold. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/retention-offers/{id}": {
+      "get": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Get a retention offer",
+        "description": "Plan feature.\n\nAn offer of the cancel flow, archived or not.",
+        "operationId": "get_retention_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Retention offer id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The offer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOfferDefinition"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      },
+      "patch": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Update a retention offer",
+        "description": "Plan feature.\n\nA merge patch of a live offer; its kind is fixed. The reasons naming it make it as edited.",
+        "operationId": "update_retention_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Retention offer id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRetentionOffer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The offer, edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOfferDefinition"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "The cancellation flow is not included in the plan"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound",
+            "description": "Not found, or archived"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "A field is refused: of another kind, not found, archived or not sold"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      }
+    },
+    "/api/v2/retention-offers/{id}/archive": {
+      "post": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Archive a retention offer",
+        "description": "Plan feature.\n\nThe flow makes it no more: the reasons naming it make none. Repeating it changes nothing.",
+        "operationId": "archive_retention_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Retention offer id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The offer, archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOfferDefinition"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundWithKey"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/retention-reasons": {
+      "get": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "List retention reasons",
+        "description": "Plan feature.\n\nThe reasons the cancel flow asks, in its order; the archived too, after them, with\n`include_archived=true`.",
+        "operationId": "list_retention_reasons",
+        "parameters": [
+          {
+            "name": "include_archived",
+            "in": "query",
+            "description": "The archived too, after the live; false by default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant's reasons",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionReasonList"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidParameter"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      },
+      "post": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Create a retention reason",
+        "description": "Plan feature.\n\nA reason the cancel flow asks, last in its order, with the offer it makes for it.",
+        "operationId": "create_retention_reason",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRetentionReason"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionReason"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "The cancellation flow is not included in the plan"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentWithKey",
+            "description": "The label is refused, the offer is not a live one (at `/offer`), or the flow has 20 live reasons. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/retention-reasons/reorder": {
+      "post": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Reorder retention reasons",
+        "description": "Plan feature.\n\nSets the order the flow asks its live reasons in: every live reason, each once.",
+        "operationId": "reorder_retention_reasons",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderRetentionReasons"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The live reasons, in their new order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionReasonList"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentWithKey",
+            "description": "An id is not a reason's (at `/ids/<i>`), or the ids are not every live reason, each once. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/retention-reasons/{id}": {
+      "get": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Get a retention reason",
+        "description": "Plan feature.\n\nA reason of the cancel flow, archived or not.",
+        "operationId": "get_retention_reason",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Retention reason id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionReason"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      },
+      "patch": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Update a retention reason",
+        "description": "Plan feature.\n\nA merge patch of a live reason: its label, or the offer made for it.",
+        "operationId": "update_retention_reason",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Retention reason id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRetentionReason"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The reason, edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionReason"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "The cancellation flow is not included in the plan"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound",
+            "description": "Not found, or archived"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "The label is refused, or the offer is not a live one (at `/offer`)"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      }
+    },
+    "/api/v2/retention-reasons/{id}/archive": {
+      "post": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Archive a retention reason",
+        "description": "Plan feature.\n\nThe flow asks it no more; the sessions that recorded it keep it. Repeating it changes nothing.",
+        "operationId": "archive_retention_reason",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Retention reason id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reason, archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionReason"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundWithKey"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/retention-settings": {
+      "get": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Get the cancel flow's settings",
+        "description": "Plan feature.\n\nWhether the flow runs, and how long a customer offered to stay waits for another offer.",
+        "operationId": "get_retention_settings",
+        "responses": {
+          "200": {
+            "description": "The settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      },
+      "patch": {
+        "tags": [
+          "Cancellation flow"
+        ],
+        "summary": "Update the cancel flow's settings",
+        "description": "Plan feature.\n\nA merge patch. Turning the flow on, or changing the cooldown while it may run, needs the flow\nin your plan; turning it off never does.",
+        "operationId": "update_retention_settings",
+        "requestBody": {
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRetentionSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings, updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "The cancellation flow is not included in the plan"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "The cooldown is over 3650 days"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      }
+    },
     "/api/v2/rollouts": {
       "get": {
         "tags": [
@@ -23179,6 +24480,7 @@
                       },
                       "status": "active",
                       "currency": "EUR",
+                      "currency_provisional": false,
                       "cadence": "monthly",
                       "activation": "on_start",
                       "billing_day_anchor": 25,
@@ -23327,6 +24629,7 @@
                   },
                   "status": "trial_active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -23627,6 +24930,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -23850,6 +25154,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -24186,6 +25491,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -24599,6 +25905,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -24788,6 +26095,10 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "Under a minimum commitment, an amendment removing or lowering anything takes effect at the period's end only"
+          },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
             "description": "A field is refused, or the model cannot express a charge"
@@ -24816,7 +26127,7 @@
           "Subscriptions"
         ],
         "summary": "Cancel a subscription",
-        "description": "`immediate` (the period settles through now), at `period_end`, or on a `date` (today or\nlater, not after the subscription's end). An immediate cancellation answers the final invoice\nand its credit note. A new cancellation replaces a scheduled one; `POST …/cancel/revoke`\nrevokes it. An ended subscription is refused (`409`).",
+        "description": "`immediate` (the period settles through now), at `period_end`, or on a `date` (today or\nlater, not after the subscription's end). An immediate cancellation answers the final invoice\nand its credit note. A new cancellation replaces a scheduled one; `POST …/cancel/revoke`\nrevokes it. An ended subscription is refused (`409`). Dated before the day its contract term\nlets it end, a lock-in refuses it (`409`) unless `end_term_early` gives the reason; a term\nwith an early-termination fee bills it on the final invoice and keeps the period billed in\nadvance.",
         "operationId": "cancel_subscription",
         "parameters": [
           {
@@ -24878,6 +26189,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -25085,11 +26397,11 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "The subscription has ended (`subscription_ended`), or a customer's request would move the cancellation the account manager scheduled. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
+            "description": "The subscription has ended (`subscription_ended`), its contract term locks it until a later date (end it early with `end_term_early`), or a customer's request would move the cancellation the account manager scheduled. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
-            "description": "A field is refused, the subscription cannot be cancelled then. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
+            "description": "A field is refused, the subscription cannot be cancelled then, or the term lets it end then without `end_term_early`. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -25116,7 +26428,7 @@
           "Subscriptions"
         ],
         "summary": "Preview a cancellation",
-        "description": "When the cancellation would take effect, and what it would issue: the invoice settling the\nperiod it ends (what was consumed until then) and the credit note giving back the time billed\nin advance after it, each as the facts with the ending laid over them price it. One that\ncannot be priced is left out and named in `missing` (`incomplete: true`).",
+        "description": "When the cancellation would take effect, and what it would issue: the invoice settling the\nperiod it ends (what was consumed until then) and the credit note giving back the time billed\nin advance after it, each as the facts with the ending laid over them price it. One that\ncannot be priced is left out and named in `missing` (`incomplete: true`). A cancellation\nending its contract term early reads what that bills (`early_termination`), its fee and the\nmilestones it bills on the final invoice; with `end_term_early`, as the operator ends it.",
         "operationId": "preview_cancellation",
         "parameters": [
           {
@@ -25175,6 +26487,7 @@
                     },
                     "status": "cancelled",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -25383,11 +26696,11 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
-            "description": "The subscription has ended (`subscription_ended`)"
+            "description": "The subscription has ended (`subscription_ended`), or its contract term locks it until a later date (end it early with `end_term_early`)"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
-            "description": "A field is refused: a date before today or after the subscription's end (`when_refused`)"
+            "description": "A field is refused: a date before today or after the subscription's end (`when_refused`), an `end_term_early` the term does not need"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -25453,6 +26766,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -25816,6 +27130,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -26108,6 +27423,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -26540,6 +27856,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -26863,6 +28180,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -27020,7 +28338,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "Another change is scheduled (`subscription_change_pending`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
+            "description": "Another change is scheduled (`subscription_change_pending`), or several charges of the subscription bill the product in levels. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -27222,6 +28540,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -27374,6 +28693,10 @@
             "$ref": "#/components/responses/NotFound",
             "description": "Not found, or no charge of the product is sold in levels"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "Several charges of the subscription bill the product in levels"
+          },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
             "description": "Not a level of the charge, or the move cannot take effect when asked"
@@ -27455,6 +28778,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -27858,7 +29182,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
-            "description": "An opt-out after the notice cutoff without `waive_notice`. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
+            "description": "An opt-out after the notice cutoff without `waive_notice`, or the subscription's state refuses the edit (`subscription_ended`, `subscription_change_pending`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
@@ -27948,6 +29272,10 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "An opt-out after the notice cutoff without `waive_notice`, or the subscription's state refuses the edit (`subscription_ended`, `subscription_change_pending`)"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
@@ -28048,6 +29376,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -28440,6 +29769,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -28629,6 +29959,10 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "The plan version is not published (`plan_not_published`)"
+          },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
             "description": "A field is refused, or the change cannot take effect when asked (`when_refused`)"
@@ -28802,6 +30136,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -29088,6 +30423,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 25,
@@ -29404,6 +30740,10 @@
             "$ref": "#/components/responses/NotFound",
             "description": "Not found, or no such change is waiting"
           },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "The change is a phase of the subscription (edit its phases), or is no longer waiting"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           },
@@ -29468,6 +30808,7 @@
                   },
                   "status": "active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 28,
@@ -29781,6 +31122,7 @@
                     },
                     "status": "active",
                     "currency": "EUR",
+                    "currency_provisional": false,
                     "cadence": "monthly",
                     "activation": "on_start",
                     "billing_day_anchor": 28,
@@ -30027,6 +31369,7 @@
                   },
                   "status": "trial_active",
                   "currency": "EUR",
+                  "currency_provisional": false,
                   "cadence": "monthly",
                   "activation": "on_start",
                   "billing_day_anchor": 25,
@@ -31657,6 +33000,10 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "Enabled while a sensitive header has no value"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -34207,12 +35554,23 @@
         "type": "object",
         "description": "A cancellation of the subscription.",
         "properties": {
+          "end_term_early": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndTermEarly"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ends the contract term early: a cancellation dated before the first day its term lets\nthe subscription end, which a lock-in (`at_term_end`) refuses without it (`409`).\nRecorded with its reason on the subscription's activity. Refused when the term lets the\nsubscription end then (`422`)."
+          },
           "reason": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Why it is cancelled, kept with the cancellation; blank reads as none."
+            "description": "Why it is cancelled, kept with the cancellation; blank reads as none (`end_term_early`'s\nreason then)."
           },
           "when": {
             "oneOf": [
@@ -34755,6 +36113,10 @@
               "$ref": "#/components/schemas/Document"
             },
             "description": "The documents it would issue: the invoice and credit note when it applies, the renewal\nunder it."
+          },
+          "early_termination": {
+            "description": "A cancellation ending its contract term early: what that bills. Absent otherwise.",
+            "$ref": "#/components/schemas/EarlyTermination"
           },
           "effective_date": {
             "type": "string",
@@ -35792,6 +37154,45 @@
         "x-extensible-enum": [
           "standard",
           "express"
+        ]
+      },
+      "ContractCharge": {
+        "type": "object",
+        "description": "An amount the subscription's contract bills once, on `date`.",
+        "required": [
+          "type",
+          "name",
+          "date",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it is billed: an early-termination fee on the subscription's last day."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name on the invoice."
+          },
+          "type": {
+            "$ref": "#/components/schemas/ContractChargeType"
+          }
+        }
+      },
+      "ContractChargeType": {
+        "type": "string",
+        "description": "What a contract bills once: `termination_fee` ending its term early, `milestone` a milestone\nof its payment schedule.",
+        "enum": [
+          "termination_fee",
+          "milestone"
+        ],
+        "x-extensible-enum": [
+          "termination_fee",
+          "milestone"
         ]
       },
       "ContractValue": {
@@ -37290,6 +38691,17 @@
             ],
             "description": "Where goods are shipped."
           },
+          "signup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignupInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On creation only: subscribes the customer to a product family's sign-up plan, both\nwritten or neither. Needs the portal self-service feature, and a restricted key the\nsubscriptions write permission as well."
+          },
           "tax": {
             "$ref": "#/components/schemas/CustomerTaxInput",
             "description": "How the customer is taxed; taxable, with no identifier, when left out."
@@ -37991,7 +39403,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PhaseSeatFloor"
-            }
+            },
+            "description": "The least seats billed over the phase. A floor the phase at `offset_months: 0` sets is\nnot carried: every later phase, up to one switching plan, states its own (the same one to\nkeep it), else the phases are refused."
           },
           "minimum": {
             "$ref": "#/components/schemas/PhaseMinimum"
@@ -38255,7 +39668,7 @@
               "string",
               "null"
             ],
-            "description": "Checked when sent: a quote is in its plan's currency.",
+            "description": "Checked when sent: a quote is in its plan's currency; of a plan that bills nothing, in its\ncustomer's currency, else the tenant's.",
             "pattern": "^[A-Z]{3}$"
           },
           "custom_properties": {
@@ -38571,6 +39984,80 @@
           "plural_name": {
             "type": "string",
             "description": "What several are called (`Sites`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateRetentionOffer": {
+        "type": "object",
+        "description": "A retention offer. Its kind names what it gives: `coupon` takes `coupon`, `plan_change` takes\n`plan` and optionally `option`, `catalog_offer` takes `offer`, `contact` none of them.",
+        "required": [
+          "kind",
+          "title"
+        ],
+        "properties": {
+          "coupon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A discount coupon, live, by its id or its code."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1,000 characters at most; empty when left out."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetentionOfferKindInput"
+          },
+          "offer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An offer of the catalog, live, by its id or its code."
+          },
+          "option": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An option of the plan shown and sold, by alias."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A plan with a published version, by its id or its code."
+          },
+          "title": {
+            "type": "string",
+            "description": "1 to 120 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateRetentionReason": {
+        "type": "object",
+        "description": "A reason, last in the flow; 20 live at most.",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "1 to 120 characters."
+          },
+          "offer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A live retention offer, by its id (`rofr_…`); none: the customer confirms the cancellation."
           }
         },
         "additionalProperties": false
@@ -42222,6 +43709,34 @@
           "failed"
         ]
       },
+      "EarlyTermination": {
+        "type": "object",
+        "description": "What ending the contract term early bills, on the final invoice beside the period's charges\n(`documents`).",
+        "required": [
+          "free_on",
+          "cancellation",
+          "milestones"
+        ],
+        "properties": {
+          "cancellation": {
+            "$ref": "#/components/schemas/TermCancellation",
+            "description": "The term's cancellation policy."
+          },
+          "fee": {
+            "description": "The early-termination fee billed; absent when the policy bills none or it is waived.",
+            "$ref": "#/components/schemas/Money"
+          },
+          "free_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day the term lets the subscription end."
+          },
+          "milestones": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The milestones of the payment schedule not billed yet, billed on the ending; 0 when\nwaived."
+          }
+        }
+      },
       "Edition": {
         "type": "string",
         "description": "The software serving the API.",
@@ -42253,6 +43768,28 @@
             "type": "string",
             "description": "The address under the scheme. For `0225`: the SIREN, optionally followed by\n`_`-separated parts such as a SIRET and a routing code.",
             "example": "552100554_55210055400013"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EndTermEarly": {
+        "type": "object",
+        "description": "An operator ending a contract term before the day it lets the subscription end.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why the term ends early, 1 to 500 characters."
+          },
+          "refund_unused": {
+            "type": "boolean",
+            "description": "Give back the unused time billed in advance for the period it ends in, which an early\nending keeps otherwise."
+          },
+          "waive_charges": {
+            "type": "boolean",
+            "description": "Bill neither the early-termination fee nor the milestones of the payment schedule not\nbilled yet."
           }
         },
         "additionalProperties": false
@@ -43707,7 +45244,8 @@
             "$ref": "#/components/schemas/FeatureId",
             "description": "Its id."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "FeatureRequest": {
         "type": "object",
@@ -49713,7 +51251,7 @@
             "$ref": "#/components/schemas/Charge"
           },
           "charge": {
-            "description": "The subscription's charge, in a subscription's timeline.",
+            "description": "The subscription's charge, in a subscription's timeline: the `id` its charge reads on\n`GET /subscriptions/{id_or_external_id}` (`sub_price_…`).",
             "$ref": "#/components/schemas/SubscriptionPriceComponentId"
           },
           "model": {
@@ -49730,7 +51268,7 @@
           },
           "plan_charge": {
             "type": "string",
-            "description": "The plan's charge, by its id or its product's code: of the plan this phase or an earlier\none switches to, else of the plan bought (by id only in a subscription's timeline)."
+            "description": "The plan's charge, by its id or its product's code: of the plan this phase or an earlier\none switches to, else of the plan bought. In a subscription's timeline, a charge of the\nplan it is on is named by id only: the `plan_charge` its charge reads on\n`GET /subscriptions/{id_or_external_id}` (`price_…`)."
           },
           "price": {
             "type": "string",
@@ -49782,7 +51320,8 @@
             ],
             "description": "`credit`: names this variant of `PhasePromotion`."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PhaseCreditInput": {
         "type": "object",
@@ -49864,7 +51403,8 @@
             ],
             "description": "`discount`: names this variant of `PhasePromotion`."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PhaseDiscountInput": {
         "type": "object",
@@ -49932,7 +51472,8 @@
           "value": {
             "$ref": "#/components/schemas/EntitlementValue"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PhaseEntitlementInput": {
         "type": "object",
@@ -50497,6 +52038,17 @@
             "description": "One \"Standard\" option when left out; 20 at most.",
             "maxItems": 20
           },
+          "phases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PlanPhase",
+              "readOnly": true
+            },
+            "description": "Taken and ignored, so a version read is written back as is: written with\n`PUT …/draft/phases`, and kept from the version the draft replaces."
+          },
           "status": {
             "oneOf": [
               {
@@ -50512,6 +52064,18 @@
           "tax_inclusive": {
             "type": "boolean",
             "description": "Its prices include tax; `false` when left out."
+          },
+          "term": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QuoteTerm"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "description": "Taken and ignored, so a version read is written back as is: written with\n`PUT …/draft/term`, and kept from the version the draft replaces."
           }
         },
         "additionalProperties": false
@@ -50702,6 +52266,77 @@
         },
         "additionalProperties": false
       },
+      "PlanPhase": {
+        "type": "object",
+        "description": "A phase of a version's template, from `offset_months` after a subscription's billing start.\nThe version's own charges are named by product code (`plan_charge`) where the version bills\nthe product once, else by id.",
+        "required": [
+          "offset_months",
+          "charges",
+          "add_ons",
+          "promotions",
+          "min_seats",
+          "minimum"
+        ],
+        "properties": {
+          "add_ons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhaseAddOn"
+            }
+          },
+          "charges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhaseCharge"
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "min_seats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhaseSeatFloor"
+            }
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/PhaseMinimum"
+          },
+          "offset_months": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "plan": {
+            "description": "The plan switched to from the phase's start.",
+            "$ref": "#/components/schemas/PhasePlan"
+          },
+          "promotions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhasePromotion"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlanPhasesInput": {
+        "type": "object",
+        "description": "A draft's phase template, replaced whole: `[]` removes it.",
+        "required": [
+          "phases"
+        ],
+        "properties": {
+          "phases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreatePhase"
+            },
+            "description": "In any order; each `offset_months` once."
+          }
+        },
+        "additionalProperties": false
+      },
       "PlanPublishedEvent": {
         "type": "object",
         "description": "The payload of `plan.published` in API v2's shape, sent to an endpoint whose `api_version` is `2026-12-04` or later; `data` is a `Plan`.",
@@ -50839,7 +52474,7 @@
           },
           "currency": {
             "type": "string",
-            "description": "The version's default currency: its minimum's, and what it is shown in first.",
+            "description": "The version's default currency: its minimum's, and what it is shown in first. Unused\nfor a plan that bills nothing (free, or nothing priced): it is sold in every currency.",
             "pattern": "^[A-Z]{3}$"
           },
           "entitlements": {
@@ -50870,6 +52505,13 @@
             },
             "description": "By position; the first is the default."
           },
+          "phases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanPhase"
+            },
+            "description": "Its phase template: the price schedule a subscription to it follows from its billing\nstart, unless its creation states its own phases. Absent when none. Written with\n`PUT /plans/{id_or_code}/draft/phases`."
+          },
           "status": {
             "$ref": "#/components/schemas/VersionStatus",
             "description": "Draft, active or superseded."
@@ -50877,6 +52519,10 @@
           "tax_inclusive": {
             "type": "boolean",
             "description": "Its prices include tax."
+          },
+          "term": {
+            "description": "The contract term a subscription to it signs, unless its creation states its own. Absent\nwhen none. Written with `PUT /plans/{id_or_code}/draft/term`.",
+            "$ref": "#/components/schemas/QuoteTerm"
           }
         }
       },
@@ -50926,7 +52572,7 @@
           },
           "currency": {
             "type": "string",
-            "description": "The version's default currency (ISO 4217).",
+            "description": "The version's default currency (ISO 4217). Unused for a plan that bills nothing (free,\nor nothing priced): it is sold in every currency.",
             "pattern": "^[A-Z]{3}$"
           },
           "number": {
@@ -51301,6 +52947,14 @@
             }
           }
         }
+      },
+      "PriceComponentId": {
+        "type": "string",
+        "format": "MeteroidId",
+        "description": "An id in its prefixed form, `price_` and base62.",
+        "examples": [
+          "price_7n42DGM5Tflk9n8mt7Fhc7"
+        ]
       },
       "PriceCreditUnit": {
         "type": "object",
@@ -53178,7 +54832,7 @@
           "notice_days": {
             "type": "integer",
             "format": "int32",
-            "description": "Days before a term's end an opt-out is still accepted; 0 when left out.",
+            "description": "Days before a term's end an opt-out is still accepted, fewer than the term lasts\n(28 days a month of `term_months`); 0 when left out.",
             "minimum": 0
           },
           "renewal_months": {
@@ -54066,6 +55720,23 @@
           }
         }
       },
+      "ReorderRetentionReasons": {
+        "type": "object",
+        "description": "Every live reason, in the order the flow asks them.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of all the live reasons, each once."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReportMilestone": {
         "type": "object",
         "description": "A milestone your product reports.",
@@ -54814,6 +56485,103 @@
           }
         }
       },
+      "RetentionOfferDefinition": {
+        "type": "object",
+        "description": "An offer the cancel flow makes for the reasons naming it.",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "description",
+          "coupon",
+          "plan",
+          "offer",
+          "unavailable",
+          "archived",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "coupon": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CouponRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `coupon` offer's coupon."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/RetentionOfferId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RetentionOfferKind",
+            "description": "Fixed once created."
+          },
+          "offer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OfferRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `catalog_offer` offer's offer, or the offer a `coupon` offer's coupon gives."
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `plan_change` offer's plan, with the option it moves to; no option: the subscription's\nown when sold in its currency, else the one billing on the same period, else the first."
+          },
+          "title": {
+            "type": "string",
+            "description": "What the customer reads first."
+          },
+          "unavailable": {
+            "type": "boolean",
+            "description": "Its coupon or offer is archived, or its plan no longer sells its option: the flow skips\nit."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RetentionOfferId": {
+        "type": "string",
+        "format": "MeteroidId",
+        "description": "An id in its prefixed form, `rofr_` and base62.",
+        "examples": [
+          "rofr_7n42DGM5Tflk9n8mt7Fhc7"
+        ]
+      },
       "RetentionOfferKind": {
         "type": "string",
         "enum": [
@@ -54829,6 +56597,31 @@
           "catalog_offer"
         ]
       },
+      "RetentionOfferKindInput": {
+        "type": "string",
+        "description": "What a customer leaving is offered to stay: `coupon`, a discount; `plan_change`, another plan;\n`catalog_offer`, an offer of the catalog; `contact`, a call from the team.",
+        "enum": [
+          "coupon",
+          "plan_change",
+          "contact",
+          "catalog_offer"
+        ]
+      },
+      "RetentionOfferList": {
+        "type": "object",
+        "description": "The tenant's retention offers, newest first; never paged (a flow has a handful).",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetentionOfferDefinition"
+            }
+          }
+        }
+      },
       "RetentionOutcome": {
         "type": "string",
         "description": "How a portal cancel flow ended.",
@@ -54842,6 +56635,85 @@
           "contact_requested",
           "cancelled"
         ]
+      },
+      "RetentionReason": {
+        "type": "object",
+        "description": "A reason the cancel flow asks a customer leaving, and the offer it makes for it.",
+        "required": [
+          "id",
+          "label",
+          "position",
+          "offer",
+          "archived",
+          "archived_at",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "$ref": "#/components/schemas/RetentionReasonId"
+          },
+          "label": {
+            "type": "string"
+          },
+          "offer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RetentionOfferId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The offer made for it; none: the customer confirms the cancellation."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its place in the flow, 0 first."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RetentionReasonId": {
+        "type": "string",
+        "format": "MeteroidId",
+        "description": "An id in its prefixed form, `rrsn_` and base62.",
+        "examples": [
+          "rrsn_7n42DGM5Tflk9n8mt7Fhc7"
+        ]
+      },
+      "RetentionReasonList": {
+        "type": "object",
+        "description": "The tenant's reasons in the flow's order, the archived after; never paged (20 live at most).",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetentionReason"
+            }
+          }
+        }
       },
       "RetentionSessionCompletedEvent": {
         "type": "object",
@@ -54934,6 +56806,26 @@
         "examples": [
           "rses_7n42DGM5Tflk9n8mt7Fhc7"
         ]
+      },
+      "RetentionSettings": {
+        "type": "object",
+        "description": "Whether the cancel flow runs, and how long a customer offered to stay waits for another offer.",
+        "required": [
+          "enabled",
+          "offer_cooldown_days"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The flow runs for a cancelling subscription; `false`: it is cancelled directly."
+          },
+          "offer_cooldown_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days after a customer was offered to stay before they may be offered again, 0 to 3650.",
+            "minimum": 0
+          }
+        }
       },
       "ReversalKind": {
         "type": "string",
@@ -56221,6 +58113,31 @@
           "countersigner"
         ]
       },
+      "SignupInput": {
+        "type": "object",
+        "description": "The sign-up plan a new customer starts on, in its currency (else the plan's): the plan a\nproduct family's self-serve journey names, free or starting with a trial.",
+        "properties": {
+          "levels": {
+            "type": "object",
+            "description": "The level of each usage-levels charge of the sign-up plan, by product code, as the usage\nit includes: `{\"api\": \"125000\"}`. The lowest when left out.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "product_family": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The product family, by id or code. Left out, the only family with a sign-up plan; refused\nwhen several have one, or none."
+          }
+        },
+        "additionalProperties": false
+      },
       "SlidingWindowReset": {
         "type": "object",
         "description": "The usage of the last `interval` `unit`s, up to now. Sends no alerts.",
@@ -56941,6 +58858,13 @@
                 "description": "Answered by `POST /subscriptions` with `activation: on_checkout`: the checkout session\nthe customer pays on, which activates it. Absent otherwise.",
                 "$ref": "#/components/schemas/SubscriptionCheckout"
               },
+              "contract_charges": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ContractCharge"
+                },
+                "description": "What its contract bills once, apart from its charges: an early-termination fee, a\nmilestone of its payment schedule billed or billed by its ending. Absent when none."
+              },
               "coupons": {
                 "type": "array",
                 "items": {
@@ -57138,9 +59062,17 @@
                 "description": "The add-on of a charge from an add-on.",
                 "$ref": "#/components/schemas/AddOnRef"
               },
+              "id": {
+                "description": "The subscription's charge, `sub_price_…`, the same across its price changes: what a\ntimeline edit names by `charge` (a phase pricing it, a dated discount). Absent on an\nadd-on's charge.",
+                "$ref": "#/components/schemas/SubscriptionPriceComponentId"
+              },
               "origin": {
                 "$ref": "#/components/schemas/ChargeOrigin",
                 "description": "Where the charge comes from."
+              },
+              "plan_charge": {
+                "description": "The plan charge it bills, `price_…`: what a phase names by `plan_charge`. Absent on a\ncharge added beside the plan and on an add-on's.",
+                "$ref": "#/components/schemas/PriceComponentId"
               }
             }
           }
@@ -57925,6 +59857,7 @@
           "plan",
           "status",
           "currency",
+          "currency_provisional",
           "cadence",
           "activation",
           "billing_day_anchor",
@@ -57961,8 +59894,12 @@
           },
           "currency": {
             "type": "string",
-            "description": "What it is billed in (ISO 4217).",
+            "description": "What it is billed in (ISO 4217). A subscription billing nothing follows its customer's\ncurrency until it bills (`currency_provisional`).",
             "pattern": "^[A-Z]{3}$"
+          },
+          "currency_provisional": {
+            "type": "boolean",
+            "description": "Its currency follows its customer's: it bills nothing yet, and the first money it bills\nfixes it (ADR-0028)."
           },
           "current_period": {
             "$ref": "#/components/schemas/CurrentPeriod",
@@ -58366,11 +60303,16 @@
           "renewal_months",
           "uplift_percent",
           "notice_days",
-          "notice_cutoff"
+          "notice_cutoff",
+          "cancellation"
         ],
         "properties": {
           "auto_renew": {
             "type": "boolean"
+          },
+          "cancellation": {
+            "$ref": "#/components/schemas/TermCancellation",
+            "description": "When it may be cancelled before the term ends: `anytime`, `at_term_end` (a lock-in,\nended earlier only with `end_term_early` on `POST …/cancel`), or `with_fee`."
           },
           "notice_cutoff": {
             "type": "string",
@@ -58432,10 +60374,21 @@
           "auto_renew": {
             "type": "boolean"
           },
+          "cancellation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermCancellation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it may be cancelled before the term ends; the term's own when left out. A lock-in\nor an early-termination fee other than the term's needs full contract terms."
+          },
           "notice_days": {
             "type": "integer",
             "format": "int32",
-            "description": "Days before the term's end an opt-out is still taken.",
+            "description": "Days before the term's end an opt-out is still taken, at most 366.",
             "minimum": 0
           },
           "renewal_months": {
@@ -58940,7 +60893,7 @@
           },
           {
             "type": "object",
-            "description": "The contract term set. Turning renewal off after the opt-out deadline needs\n`waive_notice`, recorded with its reason on the subscription's activity.",
+            "description": "The contract term set, its cancellation policy too. Turning renewal off after the\nopt-out deadline needs `waive_notice`, recorded with its reason on the subscription's\nactivity.",
             "required": [
               "term",
               "type"
@@ -60991,6 +62944,91 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateRetentionOffer": {
+        "type": "object",
+        "description": "A merge patch of a retention offer: a field left out is unchanged, `null` clears it\n(`description`, `option`). Its kind is fixed: a field of another kind is refused.",
+        "properties": {
+          "coupon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "option": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateRetentionReason": {
+        "type": "object",
+        "description": "A merge patch of a reason: a field left out is unchanged, `offer: null` makes none.",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateRetentionSettings": {
+        "type": "object",
+        "description": "A merge patch of the settings: a field left out is unchanged.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Turning the flow on needs it in your plan; turning it off never does."
+          },
+          "offer_cooldown_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0 to 3650.",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -63539,7 +65577,7 @@
         }
       },
       "Conflict": {
-        "description": "Another edit of the row went first",
+        "description": "The plan has no draft (`no_draft`)",
         "headers": {
           "Meteroid-Version": {
             "$ref": "#/components/headers/Meteroid-Version"
@@ -64316,7 +66354,7 @@
     },
     {
       "name": "Cancellation flow",
-      "description": "Ask a customer leaving why, before the subscription is cancelled: open a session for the subscription, send the reason given, then accept the retention offer configured for it, or confirm the cancellation. The flow, its reasons and offers are set in the dashboard."
+      "description": "Ask a customer leaving why, before the subscription is cancelled: open a session for the subscription, send the reason given, then accept the retention offer configured for it, or confirm the cancellation. The flow is configured by its settings (whether it runs, how often a customer may be offered to stay), its offers, and its reasons, each naming the offer made for it."
     },
     {
       "name": "Checkout sessions",
