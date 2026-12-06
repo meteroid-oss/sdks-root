@@ -1,12 +1,13 @@
-# Enterprise: what the SDK scenarios need (2026-12-05)
+# Enterprise: what the SDK scenarios need (2026-12-06)
 
 Everything the scenarios in `sdks-root` (Arazzo, run by Respect and by the SDKs of six languages)
-found to do in `meteroid-oss/enterprise`, as of `main` at `ab3cac64` and the `tip` images. Each item
-says what, where, why, and how to check it. Paths are relative to the enterprise repo;
-`meteroid-rest` is `modules/meteroid/crates/meteroid-rest`.
+found to do in `meteroid-oss/enterprise`. Items 1 to 12 were found on `main` at `ab3cac64`;
+enterprise #979 (merged 2026-12-05, on `main` at `e5fde542`) closed all of them but item 8. Paths
+are relative to the enterprise repo; `meteroid-rest` is `modules/meteroid/crates/meteroid-rest`.
 
-State of CI on `sdks-root` `feat/scenarios` (b1b1acc, with item 1 done): 13 of 14 jobs green. Only
-Respect's clock pass fails, on item 2.
+**Open: item 8 only.** Everything else is done, waiting for #979 to reach the `alpha`/`tip` images:
+then sdks-root syncs `openapi.json` and pushes the scenarios that use the new API (`17-contracts`
+edits, `18-self-serve`), and CI should go 14 of 14 (today 13: Respect's clock pass fails on item 2).
 
 ---
 
@@ -24,7 +25,7 @@ contract terms. Every subscription, quote or timeline edit carrying a `term` ans
   `-termination-fee`, `-opt-out-notice` (all `-licensed`); `16-test-clock`: `clock-term-renews-with-uplift`,
   `clock-term-ends`. They all pass on a local build with every gate open.
 
-### 2. Declare `409` on `update_wallet`
+### 2. ~~Declare `409` on `update_wallet`~~ (done in #979)
 
 Turning auto top-up on without a payment method answers `409 conflict`, but `update_wallet`'s
 responses list 200, 400, 401, 403, 404, 422, 429, 500, 503. Respect checks every status against the
@@ -39,7 +40,7 @@ spec, so `clock-auto-top-up` fails there.
 
 ## Missing from REST v2 (gRPC only today)
 
-### 3. Plan version phases and default term
+### 3. ~~Plan version phases and default term~~ (done in #979: `set_plan_draft_phases`, `set_plan_draft_term`)
 
 `list/set_plan_version_phases` and `get/set_plan_version_term` exist only in gRPC, so "a plan sold
 with a ramp and a term" can't be set up or read through v2, and the scenarios can't test phases
@@ -47,7 +48,7 @@ within a plan.
 
 - **Do:** `phases` and `term` on `PlanDraft` (write) and `PlanVersion` (read).
 
-### 4. Ending a locked term early
+### 4. ~~Ending a locked term early~~ (done in #979: `end_term_early` on cancel and its preview)
 
 A lock-in (`cancellation: at_term_end`) refuses an earlier cancellation with 409 "cancel it on that
 date, or end it early with a reason". But v2's `CancelSubscription` has only `when` and `reason`:
@@ -58,14 +59,14 @@ only (`ee/modules/phases/src/grpc.rs`, `LockInOverride`).
   error so it doesn't point at something v2 can't do.
 - **Where:** `meteroid-store/src/services/subscriptions/lock_in.rs:176`.
 
-### 5. Retention flow configuration
+### 5. ~~Retention flow configuration~~ (done in #979: settings, offers, reasons)
 
 Settings, reasons and offers of the retention flow are gRPC only, and the flow is disabled by
 default, so cancellation through retention can't be tested.
 
 - **Do:** v2 endpoints for the retention flow's configuration.
 
-### 6. Signup plan (customer journey)
+### 6. ~~Signup plan (customer journey)~~ (done in #979: `signup` on `POST /customers`; the journey itself is still set in the dashboard only)
 
 Assigning a plan automatically when a customer is created can't be read or set through v2
 (ADR-0013, around line 1026).
@@ -76,7 +77,7 @@ Assigning a plan automatically when a customer is created can't be read or set t
 
 ## API design
 
-### 7. No plan charge id in v2, yet a timeline edit requires one
+### 7. ~~No plan charge id in v2, yet a timeline edit requires one~~ (done in #979: `plan_charge` on the subscription's charges)
 
 `set_phases` on a live subscription refuses a product code: "plan charge …: by its id, unless the
 phase switches plan". No v2 read gives that id: `Charge`, `ChargePrice` and `SubscriptionCharge`
@@ -87,18 +88,29 @@ phases can't have prices scheduled through v2.
   (and `Charge`) its id.
 - **Scenario:** `contract-timeline-edit-licensed` creates a phase just to read the id.
 
-### 8. A phase at offset 0 disappears from the timeline
+### 8. A phase at offset 0 disappears from the timeline (open)
 
 A phase at offset 0 that only sets prices and seat floors becomes the subscription's own rows
 (R-193, `written_as_phases`), and its `label` is dropped. A client sends "Launch" then "List" and
 reads back only "List"; only the projection shows when the launch price ends. With promotions or
 add-ons it is listed, but without its charges and floor.
 
+- **Repro:** a plan with a seats charge at 40 (`ct_seats`), a subscription with 5 seats, a 14-day
+  trial and phases `[{offset_months: 0, label: Launch, charges: [{plan_charge: <seats code>,
+  price: "20"}]}, {offset_months: 1, label: List}]`: `get_subscription_phases` returns one phase,
+  "List"; the projection's first invoice is 10000. A phase-0 `min_seats` is cleared too.
 - **Do:** always list the first phase in `get_subscription_phases`, with its label, charges and
-  floor, however it is stored.
-- **Where:** `meteroid-store/src/services/plan_phases.rs:629-641`.
+  floor, however it is stored: start at billing start, end where the next phase starts. Same for
+  phases from a quote's conversion and from a plan's template. Totals unchanged; a set_phases edit
+  still replaces only phases that haven't started.
+- **Where:** `meteroid-store/src/services/plan_phases.rs`: `written_as_phases` and
+  `starts_as_phase` (~628-641), and the offset-0 `retain(!baked)` / `min_seats.clear()` (~955);
+  the read in `ee/modules/phases/src/rest/timeline.rs`. ADR-0023 (R-193).
+- **Scenarios to flip once done:** `17-contracts` asserts `phases/length == 1` in
+  `contract-trial-then-phases`, `-quote-ramp`, `-offer-mid-phase`, and a promotions-only phase 0
+  without charges in `contract-ramp`, `-plan-template`.
 
-### 9. `preview_cancellation` doesn't show the termination fee
+### 9. ~~`preview_cancellation` doesn't show the termination fee~~ (done in #979: `early_termination.fee`)
 
 With `cancellation: with_fee` (fixed 300), an immediate cancellation previews with
 `documents: []`. The real cancellation then bills a final invoice of 300 ("Early termination fee",
@@ -106,7 +118,7 @@ one-time).
 
 - **Do:** preview the fee's invoice in `documents`, like the cancellation bills it.
 
-### 10. After a cancellation, the fee reads as a monthly charge
+### 10. ~~After a cancellation, the fee reads as a monthly charge~~ (done in #979: `contract_charges`)
 
 `Subscription.charges` then lists "Early termination fee" with `origin: amendment`, `product: ""`,
 `cadence: monthly` and a `legacy` model ("a charge without a product").
@@ -114,7 +126,7 @@ one-time).
 - **Do:** render it as a one-time charge, or leave it out of `charges`.
 - **Where:** v2 subscription render.
 
-### 11. The timeline's `Term` has no cancellation policy
+### 11. ~~The timeline's `Term` has no cancellation policy~~ (done in #979)
 
 A quote signs a `with_fee` policy (fee 2500). The converted subscription's `term` shows the
 renewal and notice but not the policy, and `TermInput` (`set_term`) can't change it.
@@ -125,7 +137,7 @@ renewal and notice but not the policy, and `TermInput` (`set_term`) can't change
 
 ## Documentation
 
-### 12. Validation rules a client hits without warning
+### 12. ~~Validation rules a client hits without warning~~ (done in #979)
 
 - `CreatePhase.min_seats`: once the first phase sets a seat floor, every later phase must restate it
   (refused otherwise: "sets no seat floor where the first sets one").
