@@ -1162,8 +1162,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "A catalog offer, or a trial switching to a paid plan, is not included in your plan (`feature_not_available`)"
+            "$ref": "#/components/responses/Forbidden"
           },
           "409": {
             "$ref": "#/components/responses/IdempotencyConflict"
@@ -1936,7 +1935,7 @@
           "Coupons"
         ],
         "summary": "Create a coupon",
-        "description": "Creates an enabled coupon giving either a `discount` (or promotional credit) or a catalog\n`offer` (Enterprise), never both. A code a live coupon holds, ignoring case, is refused\n(`409 code_taken`). Promotional credit takes no duration and is never `reusable`; an offer\ntakes no duration or add-ons, and is not `reusable` when it gives credit.",
+        "description": "Creates an enabled coupon giving either a `discount` (or promotional credit) or a catalog\n`offer`, never both. A code a live coupon holds, ignoring case, is refused\n(`409 code_taken`). Promotional credit takes no duration and is never `reusable`; an offer\ntakes no duration or add-ons, and is not `reusable` when it gives credit.",
         "operationId": "create_coupon",
         "requestBody": {
           "content": {
@@ -1968,7 +1967,7 @@
                   }
                 },
                 "offer": {
-                  "summary": "A coupon giving a catalog offer (Enterprise)",
+                  "summary": "A coupon giving a catalog offer",
                   "value": {
                     "code": "LAUNCH",
                     "offer": "launch",
@@ -2026,7 +2025,7 @@
                     }
                   },
                   "offer": {
-                    "summary": "A coupon giving a catalog offer (Enterprise)",
+                    "summary": "A coupon giving a catalog offer",
                     "value": {
                       "id": "cou_6Hj3nP9sV2wB5xM8qL1tR7",
                       "code": "LAUNCH",
@@ -2074,8 +2073,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "Coupons giving an offer are not included in the organization's plan"
+            "$ref": "#/components/responses/Forbidden"
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey",
@@ -2233,8 +2231,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2",
-            "description": "Coupons giving an offer are not included in the organization's plan"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -2351,7 +2348,7 @@
           "Coupons"
         ],
         "summary": "Check a code",
-        "description": "Whether the code would be redeemed now, and what it would give; nothing is written or held.\nChecked on a running `subscription` (Enterprise), a new subscription of a `plan`, or the code\nalone, with the `customer`'s eligibility if sent. Always `200` for a well-formed request, even\nfor an unknown code (`valid: false`, `not_found`).",
+        "description": "Whether the code would be redeemed now, and what it would give; nothing is written or held.\nChecked on a running `subscription`, a new subscription of a `plan`, or the code alone, with\nthe `customer`'s eligibility if sent. Always `200` for a well-formed request, even\nfor an unknown code (`valid: false`, `not_found`).",
         "operationId": "check_coupon",
         "parameters": [
           {
@@ -2438,8 +2435,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2",
-            "description": "Applying offers to running subscriptions is not included in the organization's plan"
+            "$ref": "#/components/responses/Forbidden"
           },
           "409": {
             "$ref": "#/components/responses/Conflict",
@@ -16686,7 +16682,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey"
+            "$ref": "#/components/responses/Forbidden"
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey"
@@ -16943,8 +16939,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2",
-            "description": "Offers are not included in the plan"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -17027,7 +17022,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey"
@@ -17114,7 +17109,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey"
@@ -17225,7 +17220,8 @@
                       "listing": {
                         "popular": false,
                         "sales_led": false,
-                        "hide_price": false
+                        "hide_price": false,
+                        "unlisted": false
                       },
                       "active_version": 1,
                       "has_draft": true,
@@ -17245,7 +17241,8 @@
                       "listing": {
                         "popular": false,
                         "sales_led": false,
-                        "hide_price": false
+                        "hide_price": false,
+                        "unlisted": false
                       },
                       "active_version": 1,
                       "has_draft": false,
@@ -17438,7 +17435,8 @@
                   "listing": {
                     "popular": false,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "has_draft": true,
                   "created_at": "2026-11-25T23:51:25.352Z",
@@ -17587,7 +17585,7 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "A draft with what your plan does not include: minimum commitments, catalog offers, add-on grants (`feature_not_available`)"
+            "description": "A draft with what your plan does not include: minimum commitments (`feature_not_available`)"
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey"
@@ -17684,7 +17682,8 @@
                   "listing": {
                     "popular": false,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "active_version": 1,
                   "has_draft": false,
@@ -17940,7 +17939,8 @@
                     "tagline": "Ship AI features",
                     "popular": true,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "offer": {
                     "id": "ofr_5Lk3Jh1Gf9Ds7Ap5Oi3Uy1",
@@ -18124,8 +18124,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2",
-            "description": "A catalog offer, an add-on grant, an eligibility other than once per product family, or a trial switching to a paid plan, is not included in your plan (`feature_not_available`)"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -18199,7 +18198,8 @@
                   "listing": {
                     "popular": false,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "active_version": 1,
                   "has_draft": false,
@@ -18523,7 +18523,8 @@
                     "tagline": "Ship AI features",
                     "popular": true,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "active_version": 1,
                   "has_draft": true,
@@ -18906,7 +18907,8 @@
                   "listing": {
                     "popular": false,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "active_version": 1,
                   "has_draft": false,
@@ -19298,7 +19300,8 @@
                   "listing": {
                     "popular": false,
                     "sales_led": false,
-                    "hide_price": false
+                    "hide_price": false,
+                    "unlisted": false
                   },
                   "active_version": 1,
                   "has_draft": false,
@@ -19811,7 +19814,8 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "The tenant holds as many product families as the organization's plan allows"
           },
           "409": {
             "$ref": "#/components/responses/ConflictWithKey"
@@ -20125,7 +20129,8 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "The tenant holds as many product families as the organization's plan allows"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey"
@@ -24849,7 +24854,7 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "A catalog offer, phases, a contract term (a lock-in or an early-termination fee), a minimum of its own, a trial switching to a paid plan, or a `portal`, are not included in your plan (`feature_not_available`)"
+            "description": "Phases, a contract term (a lock-in or an early-termination fee), a minimum of its own, or a `portal`, are not included in your plan (`feature_not_available`)"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey",
@@ -25053,6 +25058,21 @@
                   "created_at": "2026-11-25T23:51:25.750Z",
                   "updated_at": "2026-11-25T23:51:25.822Z",
                   "grants": [],
+                  "portal": {
+                    "policy_id": null,
+                    "actions": {},
+                    "access": {
+                      "upgrade": "allowed",
+                      "downgrade": "allowed",
+                      "switch_option": "allowed",
+                      "add_seats": "allowed",
+                      "remove_seats": "allowed",
+                      "change_levels": "allowed",
+                      "buy_add_ons": "allowed",
+                      "remove_add_ons": "allowed",
+                      "cancel": "allowed"
+                    }
+                  },
                   "entitlement_overrides": [],
                   "warnings": [],
                   "metrics_not_attributed": []
@@ -27330,8 +27350,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "Applying offers to running subscriptions is not included in the plan"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey"
@@ -28989,8 +29008,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "Applying offers to running subscriptions is not included in the plan"
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundWithKey"
@@ -29033,7 +29051,7 @@
           "Subscriptions"
         ],
         "summary": "Get a subscription's timeline",
-        "description": "Plan feature.\n\nIts phases, dated add-ons and discounts, its contract term, and the invoices its facts bill\nover the next months.",
+        "description": "Plan feature.\n\nIts phases, dated add-ons and discounts, its contract term, and the invoices its facts bill\nover the next months. A subscription created with phases (its own, its quote's or its plan's\ntemplate) lists each of them in order, the one at offset 0 included: from the billing start\n(the trial's end when there is one), with its label and every charge price and seat floor it\nstated.",
         "operationId": "get_subscription_phases",
         "parameters": [
           {
@@ -29310,7 +29328,7 @@
           "Subscriptions"
         ],
         "summary": "Change the plan",
-        "description": "Moves the subscription to another plan, option or version. Seat counts and levels on the new\nplan default to those held. An `Idempotency-Key` is required. Which `when` each direction takes:\n\n- `upgrade` or `lateral`: `immediate` (prorated) or `period_end`.\n- `downgrade` (any fixed fee, credit pack or billing period lower or dropped): `period_end`\n  only; `immediate` answers 422 `when_refused`.\n- Under a minimum commitment, any direction: `period_end` only.\n- On a given date: a phase from that date (`POST …/phases`, Enterprise), not a `when`.\n\nThe preview answers the `direction` before the change is sent.",
+        "description": "Moves the subscription to another plan, option or version. Seat counts and levels on the new\nplan default to those held. An `Idempotency-Key` is required. Which `when` each direction takes:\n\n- `upgrade` or `lateral`: `immediate` (prorated) or `period_end`.\n- `downgrade` (any fixed fee, credit pack or billing period lower or dropped): `period_end`\n  only; `immediate` answers 422 `when_refused`.\n- Under a minimum commitment, any direction: `period_end` only.\n- On a given date: a phase from that date (`POST …/phases`, Enterprise), not a `when`.\n\nThe preview answers the `direction` before the change is sent.\n\nWith `checkout`, an immediate upgrade the customer can pay online is sold at a checkout: the\nanswer is `checkout_required` with the checkout's `url`, and the change is made once paid.",
         "operationId": "change_plan",
         "parameters": [
           {
@@ -35990,6 +36008,44 @@
         },
         "additionalProperties": false
       },
+      "ChangeCheckout": {
+        "type": "object",
+        "description": "The checkout selling a `checkout_required` change.",
+        "required": [
+          "id",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The hosted checkout page to send the customer to."
+          }
+        }
+      },
+      "ChangeCheckoutInput": {
+        "type": "object",
+        "description": "Where the customer goes back to from the checkout selling a plan change.",
+        "properties": {
+          "cancel_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On leaving without paying (http or https)."
+          },
+          "success_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "After paying (http or https)."
+          }
+        },
+        "additionalProperties": false
+      },
       "ChangeLevel": {
         "type": "object",
         "description": "A move of a usage-levels charge to another of its levels.",
@@ -36024,6 +36080,17 @@
           "plan"
         ],
         "properties": {
+          "checkout": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChangeCheckoutInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sold at a checkout: when the change is an immediate upgrade and the customer can pay\nonline, it is not made yet; the answer is `checkout_required` with the `checkout` to send\nthe customer to, and the change is made once it is paid. Otherwise the change is made as\nwithout it. Not with `prices`: a checkout sells the plan's own prices."
+          },
           "levels": {
             "type": "object",
             "description": "Levels on the new plan, by product code; the level held when the new plan sells it.",
@@ -36086,7 +36153,7 @@
                 "type": "null"
               }
             ],
-            "description": "Required: `immediate` or `period_end`; a downgrade at the period's end only."
+            "description": "Required: `immediate` or `period_end`; a downgrade at the period's end only. Left out on a\nsubscription billing nothing (a free plan, no period to wait for): `immediate`."
           }
         },
         "additionalProperties": false
@@ -36189,6 +36256,10 @@
             "description": "The invoice whose payment applies a `pending_payment` change.",
             "$ref": "#/components/schemas/InvoiceRef"
           },
+          "checkout": {
+            "description": "The checkout selling a `checkout_required` change.",
+            "$ref": "#/components/schemas/ChangeCheckout"
+          },
           "credit_notes": {
             "type": "array",
             "items": {
@@ -36224,16 +36295,18 @@
       },
       "ChangeStatus": {
         "type": "string",
-        "description": "Where a change made stands: `applied` in force; `scheduled` waiting for `effective_date` (see\nthe subscription's `schedule`); `pending_payment` waiting for the payment of\n`awaiting_payment`, the invoice billing it, and applied once that invoice is paid.",
+        "description": "Where a change made stands: `applied` in force; `scheduled` waiting for `effective_date` (see\nthe subscription's `schedule`); `pending_payment` waiting for the payment of\n`awaiting_payment`, the invoice billing it, and applied once that invoice is paid;\n`checkout_required` not made yet, made once the customer pays `checkout`.",
         "enum": [
           "applied",
           "scheduled",
-          "pending_payment"
+          "pending_payment",
+          "checkout_required"
         ],
         "x-extensible-enum": [
           "applied",
           "scheduled",
-          "pending_payment"
+          "pending_payment",
+          "checkout_required"
         ]
       },
       "Charge": {
@@ -36413,7 +36486,7 @@
       },
       "CheckCoupon": {
         "type": "object",
-        "description": "What a code is checked for. With `subscription`, its redemption on that running subscription\n(Enterprise); else with `plan`, a new subscription's; else the code alone, and the customer's\nwhen named.",
+        "description": "What a code is checked for. With `subscription`, its redemption on that running subscription;\nelse with `plan`, a new subscription's; else the code alone, and the customer's when named.",
         "properties": {
           "add_ons": {
             "type": "array",
@@ -36692,7 +36765,7 @@
       },
       "CheckoutKind": {
         "type": "string",
-        "description": "What the checkout buys: `self_serve` a new subscription, created when it is paid\n(`POST /checkout-sessions`); `subscription_activation` the activation of a subscription\nwaiting for its checkout; `plan_change` a plan change of a subscription, from the customer\nportal; `add_on_purchase` an add-on bought for a subscription, from the customer portal.",
+        "description": "What the checkout buys: `self_serve` a new subscription, created when it is paid\n(`POST /checkout-sessions`); `subscription_activation` the activation of a subscription\nwaiting for its checkout; `plan_change` a plan change of a subscription, from the customer\nportal or a plan change asking `checkout`; `add_on_purchase` an add-on bought for a\nsubscription, from the customer portal.",
         "enum": [
           "self_serve",
           "subscription_activation",
@@ -37419,7 +37492,7 @@
       },
       "Coupon": {
         "type": "object",
-        "description": "A code customers redeem: it gives its own discount or promotional credit, or a catalog offer\n(Enterprise), fixed when it is created.",
+        "description": "A code customers redeem: it gives its own discount or promotional credit, or a catalog offer,\nfixed when it is created.",
         "required": [
           "id",
           "code",
@@ -38097,7 +38170,7 @@
               "string",
               "null"
             ],
-            "description": "Checked when sent: a checkout is sold in its customer's currency when the plan sells it,\nelse in the plan's.",
+            "description": "What it is sold in (ISO 4217): its customer's, another refused (no need to send it). A\ncustomer without one buys in the one sent, required unless the plan bills nothing, and\ntakes it on with the session.",
             "pattern": "^[A-Z]{3}$"
           },
           "customer": {
@@ -38157,7 +38230,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the subscription it creates is given beside its plan: its trial and grants. Left\nout, the plan's start offer, nothing when the customer already had it; `plan` or a\ncatalog offer (Enterprise) the customer already had is refused (`already_redeemed`)."
+            "description": "What the subscription it creates is given beside its plan: its trial and grants. Left\nout, the plan's start offer, nothing when the customer already had it; `plan` or a\ncatalog offer the customer already had is refused (`already_redeemed`)."
           },
           "option": {
             "type": [
@@ -38358,7 +38431,7 @@
               "string",
               "null"
             ],
-            "description": "The catalog offer it gives, by code or id (Enterprise): live, not archived."
+            "description": "The catalog offer it gives, by code or id: live, not archived."
           },
           "redemption_limit": {
             "type": [
@@ -39765,7 +39838,7 @@
                 "type": "null"
               }
             ],
-            "description": "The offer it gives with its subscription: its plan's start offer when left out; `none`\nfor none; a catalog offer by id (Enterprise)."
+            "description": "The offer it gives with its subscription: its plan's start offer when left out; `none`\nfor none; a catalog offer by id."
           },
           "option": {
             "type": [
@@ -40254,7 +40327,7 @@
               "string",
               "null"
             ],
-            "description": "Checked when sent: a subscription is sold in its customer's currency when the plan sells\nit, else in the plan's.",
+            "description": "What it is sold in (ISO 4217): its customer's, another refused (no need to send it). A\ncustomer without one buys in the one sent, required unless the plan bills nothing, and\nadopts it once billed.",
             "pattern": "^[A-Z]{3}$"
           },
           "custom_properties": {
@@ -40330,7 +40403,7 @@
                 "type": "null"
               }
             ],
-            "description": "What it is given beside its plan: its trial and grants. Left out, the plan's start offer,\nnothing when the customer already had it; `plan` or a catalog offer (Enterprise) the\ncustomer already had is refused (`already_redeemed` at `/offer`)."
+            "description": "What it is given beside its plan: its trial and grants. Left out, the plan's start offer,\nnothing when the customer already had it; `plan` or a catalog offer the\ncustomer already had is refused (`already_redeemed` at `/offer`)."
           },
           "option": {
             "type": [
@@ -41888,7 +41961,7 @@
         ],
         "properties": {
           "at_end": {
-            "description": "What its end does; the chosen offer's trial's when left out, else `convert`. A switch to\na paid plan is Enterprise.",
+            "description": "What its end does; the chosen offer's trial's when left out, else `convert`.",
             "$ref": "#/components/schemas/TrialAtEndInput"
           },
           "days": {
@@ -41908,7 +41981,7 @@
             "description": "The plan whose entitlements it gives, by code or id; the chosen offer's trial's when left\nout."
           },
           "missing_payment_method": {
-            "description": "What a converting end does without a payment method; the chosen offer's trial's when left\nout, else `await_payment`. A switch to a paid plan is Enterprise.",
+            "description": "What a converting end does without a payment method; the chosen offer's trial's when left\nout, else `await_payment`.",
             "$ref": "#/components/schemas/TrialMissingPaymentMethodInput"
           },
           "type": {
@@ -44889,15 +44962,11 @@
           "retention.contact_requested",
           "feature_request.created",
           "feature_request.resolved",
-          "sql.scheduled_run.completed",
           "alert.triggered",
           "subscription.renewal_upcoming",
           "entitlement.override_ending_soon",
           "entitlement.override_ended",
           "subscription.trial_ending_soon",
-          "workflow_run.started",
-          "workflow_run.succeeded",
-          "workflow_run.failed",
           "customer_signal.raised",
           "customer_signal.escalated",
           "customer_signal.resolved",
@@ -44978,15 +45047,11 @@
           "retention.contact_requested",
           "feature_request.created",
           "feature_request.resolved",
-          "sql.scheduled_run.completed",
           "alert.triggered",
           "subscription.renewal_upcoming",
           "entitlement.override_ending_soon",
           "entitlement.override_ended",
           "subscription.trial_ending_soon",
-          "workflow_run.started",
-          "workflow_run.succeeded",
-          "workflow_run.failed",
           "customer_signal.raised",
           "customer_signal.escalated",
           "customer_signal.resolved",
@@ -48140,7 +48205,8 @@
         "required": [
           "popular",
           "sales_led",
-          "hide_price"
+          "hide_price",
+          "unlisted"
         ],
         "properties": {
           "contact_url": {
@@ -48171,6 +48237,10 @@
           "tagline": {
             "type": "string",
             "description": "A line under the plan's name on the pricing page."
+          },
+          "unlisted": {
+            "type": "boolean",
+            "description": "Left off pricing pages; still on the self-serve ladder, so its subscribers change plans as\nbefore."
           }
         }
       },
@@ -48227,6 +48297,13 @@
               "null"
             ],
             "description": "A line under the plan's name on the pricing page."
+          },
+          "unlisted": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left off pricing pages; still on the self-serve ladder, so its subscribers change plans as\nbefore."
           }
         },
         "additionalProperties": false
@@ -48985,7 +49062,7 @@
       },
       "NamedOffer": {
         "type": "object",
-        "description": "A catalog offer in place of the plan's (Enterprise): refused when the customer already had it.",
+        "description": "A catalog offer in place of the plan's: refused when the customer already had it.",
         "required": [
           "offer",
           "type"
@@ -49425,7 +49502,7 @@
       },
       "OfferAddOnGrant": {
         "type": "object",
-        "description": "An add-on given free for the window (Enterprise).",
+        "description": "An add-on given free for the window.",
         "required": [
           "id",
           "window",
@@ -49463,7 +49540,7 @@
       },
       "OfferAddOnGrantInput": {
         "type": "object",
-        "description": "An add-on given free for the window, as written (Enterprise).",
+        "description": "An add-on given free for the window, as written.",
         "required": [
           "window",
           "add_on",
@@ -50026,14 +50103,16 @@
           "catalog",
           "coupon",
           "retention",
-          "quote"
+          "quote",
+          "phase"
         ],
         "x-extensible-enum": [
           "plan",
           "catalog",
           "coupon",
           "retention",
-          "quote"
+          "quote",
+          "phase"
         ]
       },
       "OfferGrantWindow": {
@@ -51244,7 +51323,7 @@
       },
       "PhaseCharge": {
         "type": "object",
-        "description": "A charge a phase prices, adds or removes: one of the subscription's (`charge`), one of the\nplan's (`plan_charge`), or one it adds (`added`, or `new_product` for a product it makes). A\ncharge named is priced by one amount (`price`), a price of any model (`model`) or a catalog\nprice of its product (`price_id`), or `removed`.",
+        "description": "A charge a phase prices, adds or removes: one of the subscription's (`charge`), one of the\nplan's (`plan_charge`), or one it adds (`added`, or `new_product` for a product it makes). A\ncharge named is priced by one amount (`price`), an amount in each option and currency the plan\nsells it in (`prices`, a plan's phases, as its charges list them), a price of any model\n(`model`) or a catalog price of its product (`price_id`), or `removed`.",
         "properties": {
           "added": {
             "description": "A charge the phase adds, with one price in the subscription's currency, or none and a\ncatalog price of its product (`price_id`): the next phase restating it continues it, one\nleaving it out ends it.",
@@ -51278,6 +51357,13 @@
           "price_id": {
             "description": "A catalog price of the charge's product, in the subscription's currency.",
             "$ref": "#/components/schemas/PriceId"
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChargePrice"
+            },
+            "description": "A plan's phase: the plan charge's price in each option and currency the plan sells it in,\nas its `charges` list them (any model; `option` `*` for every option), every one of them;\na subscription takes its own option's and currency's. Needed for a charge sold at several\nprices, where one `price` or `model` would name none."
           },
           "removed": {
             "type": "boolean",
@@ -51887,7 +51973,7 @@
       },
       "PlanCatalogOffer": {
         "type": "object",
-        "description": "A catalog offer as the plan's start offer (Enterprise), edited in the catalog.",
+        "description": "A catalog offer as the plan's start offer, edited in the catalog.",
         "required": [
           "offer",
           "type"
@@ -52132,7 +52218,7 @@
         "properties": {
           "catalog": {
             "type": "boolean",
-            "description": "A catalog offer the plan names (Enterprise); false for the plan's own."
+            "description": "A catalog offer the plan names; false for the plan's own."
           },
           "code": {
             "type": "string",
@@ -52232,7 +52318,7 @@
                 "type": "null"
               }
             ],
-            "description": "Whom it is given once; `product_family` for a new start offer. Another is Enterprise."
+            "description": "Whom it is given once; `product_family` for a new start offer."
           },
           "grants": {
             "type": [
@@ -52242,7 +52328,7 @@
             "items": {
               "$ref": "#/components/schemas/OfferGrantInput"
             },
-            "description": "Replaces its grants, 50 at most; `[]` removes them. An add-on grant is Enterprise.",
+            "description": "Replaces its grants, 50 at most; `[]` removes them.",
             "maxItems": 50
           },
           "trial": {
@@ -52254,7 +52340,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its trial; `null` removes it. A switch to a paid plan is Enterprise."
+            "description": "Its trial; `null` removes it."
           },
           "type": {
             "type": "string",
@@ -53163,7 +53249,7 @@
             "items": {
               "$ref": "#/components/schemas/PricingCard"
             },
-            "description": "One per plan of the ladder sold in the currency or by contacting sales, in ladder order."
+            "description": "One per plan of the ladder sold in the currency or by contacting sales, in ladder order;\nnone for an unlisted plan (`listing.unlisted`)."
           },
           "currencies": {
             "type": "array",
@@ -58581,127 +58667,6 @@
           }
         }
       },
-      "SqlQueryId": {
-        "type": "string",
-        "format": "MeteroidId",
-        "description": "An id in its prefixed form, `sqlq_` and base62.",
-        "examples": [
-          "sqlq_7n42DGM5Tflk9n8mt7Fhc7"
-        ]
-      },
-      "SqlQueryRunId": {
-        "type": "string",
-        "format": "MeteroidId",
-        "description": "An id in its prefixed form, `sqlr_` and base62.",
-        "examples": [
-          "sqlr_7n42DGM5Tflk9n8mt7Fhc7"
-        ]
-      },
-      "SqlQueryScheduleId": {
-        "type": "string",
-        "format": "MeteroidId",
-        "description": "An id in its prefixed form, `sqls_` and base62.",
-        "examples": [
-          "sqls_7n42DGM5Tflk9n8mt7Fhc7"
-        ]
-      },
-      "SqlScheduledRunCompletedEvent": {
-        "type": "object",
-        "description": "The payload of `sql.scheduled_run.completed` in API v2's shape, sent to an endpoint whose `api_version` is `2026-12-04` or later; `data` is a `SqlScheduledRunCompletedEventData`.",
-        "required": [
-          "id",
-          "type",
-          "created_at",
-          "api_version",
-          "data"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EventId",
-            "description": "The event's id, also its `webhook-id` header: the same on every retry and to every endpoint."
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "sql.scheduled_run.completed"
-            ],
-            "description": "The event type, which tells the payloads of `WebhookEvent` apart."
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the event was recorded."
-          },
-          "api_version": {
-            "type": "string",
-            "description": "The version the payload is rendered at: the endpoint's `api_version` when the event was processed.",
-            "example": "2026-12-04"
-          },
-          "data": {
-            "$ref": "#/components/schemas/SqlScheduledRunCompletedEventData"
-          }
-        }
-      },
-      "SqlScheduledRunCompletedEventData": {
-        "type": "object",
-        "description": "A scheduled SQL query ran: a signed link to its CSV, or why it did not run.",
-        "required": [
-          "schedule",
-          "saved_query",
-          "query_name",
-          "succeeded",
-          "truncated",
-          "ran_at"
-        ],
-        "properties": {
-          "error": {
-            "type": "string",
-            "description": "Why the run produced no file."
-          },
-          "period_end": {
-            "type": "string",
-            "format": "date"
-          },
-          "period_start": {
-            "type": "string",
-            "format": "date",
-            "description": "The period `[start, end)` the run reports on, when the query takes `start` and `end`."
-          },
-          "query_name": {
-            "type": "string"
-          },
-          "ran_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "result_url": {
-            "type": "string",
-            "description": "The CSV, behind a signed link valid for a day."
-          },
-          "row_count": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "run": {
-            "description": "Absent when the run was refused before it started (a plan limit, an invalid query).\n`GET /api/v1/sql/query_runs/{run}` gives a fresh link to its CSV once `result_url` expired.",
-            "$ref": "#/components/schemas/SqlQueryRunId"
-          },
-          "saved_query": {
-            "$ref": "#/components/schemas/SqlQueryId"
-          },
-          "schedule": {
-            "$ref": "#/components/schemas/SqlQueryScheduleId"
-          },
-          "succeeded": {
-            "type": "boolean"
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "More rows matched than the file holds (1,000,000)."
-          }
-        }
-      },
       "SubLine": {
         "type": "object",
         "description": "A part of a line: a tier of a seat or usage price, a package, a rate of one dimension value.",
@@ -58936,7 +58901,7 @@
       },
       "SubscriptionAddOnGrant": {
         "type": "object",
-        "description": "An add-on grant on the subscription (Enterprise).",
+        "description": "An add-on grant on the subscription.",
         "required": [
           "id",
           "window",
@@ -59614,6 +59579,10 @@
           "actions"
         ],
         "properties": {
+          "access": {
+            "description": "What the customer may do in the portal, every action: its policy with `actions` over it.\nAnswered by the single read (`GET /subscriptions/{id_or_external_id}`) only.",
+            "$ref": "#/components/schemas/PortalActions"
+          },
           "actions": {
             "$ref": "#/components/schemas/PortalActions",
             "description": "The actions it sets over the policy; the others are as the policy sets them."
@@ -60569,7 +60538,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Phase"
-            }
+            },
+            "description": "In order; a creation's phase at offset 0 included, from the billing start."
           },
           "projection": {
             "$ref": "#/components/schemas/ProjectionOut"
@@ -62036,7 +62006,7 @@
               "string",
               "null"
             ],
-            "description": "The catalog offer it gives from its next redemption, by code or id (Enterprise); past\nredemptions keep what they were given."
+            "description": "The catalog offer it gives from its next redemption, by code or id; past redemptions keep\nwhat they were given."
           },
           "valid_from": {
             "type": [
@@ -62797,7 +62767,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its start offer, on every version at once: its own (`own`, what is left out kept), a\ncatalog offer (`catalog`, Enterprise); `null` removes it."
+            "description": "Its start offer, on every version at once: its own (`own`, what is left out kept), a\ncatalog offer (`catalog`); `null` removes it."
           },
           "sold_for": {
             "type": [
@@ -64961,9 +64931,6 @@
             "$ref": "#/components/schemas/SpendLimitThresholdReachedEvent"
           },
           {
-            "$ref": "#/components/schemas/SqlScheduledRunCompletedEvent"
-          },
-          {
             "$ref": "#/components/schemas/SubscriptionCancelledEvent"
           },
           {
@@ -65025,15 +64992,6 @@
           },
           {
             "$ref": "#/components/schemas/WalletRecoveredEvent"
-          },
-          {
-            "$ref": "#/components/schemas/WorkflowRunFailedEvent"
-          },
-          {
-            "$ref": "#/components/schemas/WorkflowRunStartedEvent"
-          },
-          {
-            "$ref": "#/components/schemas/WorkflowRunSucceededEvent"
           }
         ],
         "discriminator": {
@@ -65101,7 +65059,7 @@
             "spend_limit.cleared": "#/components/schemas/SpendLimitClearedEvent",
             "spend_limit.reached": "#/components/schemas/SpendLimitReachedEvent",
             "spend_limit.threshold_reached": "#/components/schemas/SpendLimitThresholdReachedEvent",
-            "sql.scheduled_run.completed": "#/components/schemas/SqlScheduledRunCompletedEvent",
+            "wallet.recovered": "#/components/schemas/WalletRecoveredEvent",
             "subscription.cancelled": "#/components/schemas/SubscriptionCancelledEvent",
             "subscription.created": "#/components/schemas/SubscriptionCreatedEvent",
             "subscription.ended": "#/components/schemas/SubscriptionEndedEvent",
@@ -65121,11 +65079,7 @@
             "wallet.credit_unrecovered": "#/components/schemas/WalletCreditUnrecoveredEvent",
             "wallet.debited": "#/components/schemas/WalletDebitedEvent",
             "wallet.depleted": "#/components/schemas/WalletDepletedEvent",
-            "wallet.funded": "#/components/schemas/WalletFundedEvent",
-            "wallet.recovered": "#/components/schemas/WalletRecoveredEvent",
-            "workflow_run.failed": "#/components/schemas/WorkflowRunFailedEvent",
-            "workflow_run.started": "#/components/schemas/WorkflowRunStartedEvent",
-            "workflow_run.succeeded": "#/components/schemas/WorkflowRunSucceededEvent"
+            "wallet.funded": "#/components/schemas/WalletFundedEvent"
           }
         }
       },
@@ -65259,193 +65213,6 @@
           "period_end",
           "date"
         ]
-      },
-      "WorkflowRunError": {
-        "type": "object",
-        "description": "Why a run failed, and at which step.",
-        "required": [
-          "code",
-          "message"
-        ],
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "step": {
-            "type": "string"
-          }
-        }
-      },
-      "WorkflowRunEventData": {
-        "type": "object",
-        "description": "A workflow run as its notification reads it: the run starting, or how it ended.",
-        "required": [
-          "run"
-        ],
-        "properties": {
-          "run": {
-            "$ref": "#/components/schemas/WorkflowRunSummary"
-          }
-        }
-      },
-      "WorkflowRunFailedEvent": {
-        "type": "object",
-        "description": "The payload of `workflow_run.failed` in API v2's shape, sent to an endpoint whose `api_version` is `2026-12-04` or later; `data` is a `WorkflowRunEventData`.",
-        "required": [
-          "id",
-          "type",
-          "created_at",
-          "api_version",
-          "data"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EventId",
-            "description": "The event's id, also its `webhook-id` header: the same on every retry and to every endpoint."
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "workflow_run.failed"
-            ],
-            "description": "The event type, which tells the payloads of `WebhookEvent` apart."
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the event was recorded."
-          },
-          "api_version": {
-            "type": "string",
-            "description": "The version the payload is rendered at: the endpoint's `api_version` when the event was processed.",
-            "example": "2026-12-04"
-          },
-          "data": {
-            "$ref": "#/components/schemas/WorkflowRunEventData"
-          }
-        }
-      },
-      "WorkflowRunStartedEvent": {
-        "type": "object",
-        "description": "The payload of `workflow_run.started` in API v2's shape, sent to an endpoint whose `api_version` is `2026-12-04` or later; `data` is a `WorkflowRunEventData`.",
-        "required": [
-          "id",
-          "type",
-          "created_at",
-          "api_version",
-          "data"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EventId",
-            "description": "The event's id, also its `webhook-id` header: the same on every retry and to every endpoint."
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "workflow_run.started"
-            ],
-            "description": "The event type, which tells the payloads of `WebhookEvent` apart."
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the event was recorded."
-          },
-          "api_version": {
-            "type": "string",
-            "description": "The version the payload is rendered at: the endpoint's `api_version` when the event was processed.",
-            "example": "2026-12-04"
-          },
-          "data": {
-            "$ref": "#/components/schemas/WorkflowRunEventData"
-          }
-        }
-      },
-      "WorkflowRunState": {
-        "type": "string",
-        "enum": [
-          "running",
-          "succeeded",
-          "failed"
-        ],
-        "x-extensible-enum": [
-          "running",
-          "succeeded",
-          "failed"
-        ]
-      },
-      "WorkflowRunSucceededEvent": {
-        "type": "object",
-        "description": "The payload of `workflow_run.succeeded` in API v2's shape, sent to an endpoint whose `api_version` is `2026-12-04` or later; `data` is a `WorkflowRunEventData`.",
-        "required": [
-          "id",
-          "type",
-          "created_at",
-          "api_version",
-          "data"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EventId",
-            "description": "The event's id, also its `webhook-id` header: the same on every retry and to every endpoint."
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "workflow_run.succeeded"
-            ],
-            "description": "The event type, which tells the payloads of `WebhookEvent` apart."
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the event was recorded."
-          },
-          "api_version": {
-            "type": "string",
-            "description": "The version the payload is rendered at: the endpoint's `api_version` when the event was processed.",
-            "example": "2026-12-04"
-          },
-          "data": {
-            "$ref": "#/components/schemas/WorkflowRunEventData"
-          }
-        }
-      },
-      "WorkflowRunSummary": {
-        "type": "object",
-        "required": [
-          "id",
-          "workflow",
-          "status",
-          "started_at"
-        ],
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/WorkflowRunError"
-          },
-          "finished_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "id": {
-            "type": "string"
-          },
-          "started_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "status": {
-            "$ref": "#/components/schemas/WorkflowRunState"
-          },
-          "workflow": {
-            "type": "string",
-            "description": "The workflow's id."
-          }
-        }
       }
     },
     "securitySchemes": {
@@ -65697,7 +65464,7 @@
         }
       },
       "ForbiddenWithKey": {
-        "description": "Offers are not included in the plan",
+        "description": "Workflows are not included in the plan",
         "headers": {
           "Meteroid-Version": {
             "$ref": "#/components/headers/Meteroid-Version"
@@ -66366,7 +66133,7 @@
     },
     {
       "name": "Coupons",
-      "description": "Codes customers redeem, each giving a discount or promotional credit of its own, or a catalog offer (Enterprise): for how long, with which plans and add-ons, who may redeem them, and whether a code would be redeemed now."
+      "description": "Codes customers redeem, each giving a discount or promotional credit of its own, or a catalog offer: for how long, with which plans and add-ons, who may redeem them, and whether a code would be redeemed now."
     },
     {
       "name": "Credentials",
