@@ -44,6 +44,8 @@ workflows:
             discount: { type: percentage, percent: "30" }
             duration: { type: months, months: 3 }
         successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          code: $response.body#/code
       - stepId: discount-offer
         operationId: create_retention_offer
         requestBody:
@@ -55,7 +57,7 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/kind == "coupon"
-          - condition: $response.body#/coupon/code == "STAY30-{$inputs.run}"
+          - condition: $response.body#/coupon/code == $steps.coupon.outputs.code
           - condition: $response.body#/archived == false
         outputs:
           id: $response.body#/id

@@ -922,6 +922,8 @@ workflows:
         operationId: create_product
         requestBody: { payload: { code: "ct-tpl-seats-{$inputs.run}", name: Seats } }
         successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          code: $response.body#/code
       - stepId: seats-quantity
         operationId: create_managed_quantity
         requestBody:
@@ -974,7 +976,7 @@ workflows:
           - condition: $statusCode == 200
           - condition: $response.body#/version/phases/length == 2
           - condition: $response.body#/version/phases/0/label == "Launch"
-          - condition: $response.body#/version/phases/0/charges/0/plan_charge == "ct-tpl-seats-{$inputs.run}"
+          - condition: $response.body#/version/phases/0/charges/0/plan_charge == $steps.seats-product.outputs.code
           - condition: $response.body#/version/phases/1/offset_months == 3
           - condition: $response.body#/version/term/term_months == 12
           - condition: $response.body#/version/term/cancellation/type == "at_term_end"

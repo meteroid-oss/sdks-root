@@ -5,12 +5,20 @@ found to do in `meteroid-oss/enterprise`. Items 1 to 12 were found on `main` at 
 enterprise #979 (merged 2026-12-05, on `main` at `e5fde542`) closed all of them but item 8. Paths
 are relative to the enterprise repo; `meteroid-rest` is `modules/meteroid/crates/meteroid-rest`.
 
-**Open: item 8 only.** Everything else is done and in the `tip` images; sdks-root's `openapi.json`
+**Open: item 0 (license) and item 8.** Everything else is done and in the `tip` images; sdks-root's `openapi.json`
 is synced from `e5fde542`, with the scenarios that use the new API (`17-contracts`, `18-self-serve`).
 
 ---
 
 ## Unblocks CI
+
+### 0. Test license: add `retention`
+
+The test activation code doesn't grant the cancellation flow: every retention configuration call
+(`create_retention_offer`, …) answers `403 feature_not_available` "The cancellation flow is not
+included in your plan", so `18-self-serve`'s `retention-flow-setup-licensed` fails.
+
+- **Do:** add the `retention` gate to that code's entitlements in the license issuer.
 
 ### 1. ~~Test license: add contract terms~~ (done 2026-12-05)
 
