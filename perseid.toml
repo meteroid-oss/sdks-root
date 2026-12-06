@@ -8,6 +8,11 @@ repo = "meteroid-oss/meteroid-{lang}"
 # Off until the v2 SDKs have shipped once: their pull requests are reviewed before release.
 auto_merge = false
 webhooks = true
+# v2 replays a POST retried under the same `Idempotency-Key`.
+idempotency_keys = true
+# RFC 6749/7662/7009 endpoints for OAuth apps: form bodies, client auth and RFC errors, which
+# OAuth libraries speak, not API-key SDKs.
+exclude = ["create_oauth_token", "introspect_oauth_token", "revoke_oauth_token"]
 
 [metadata]
 description = "Meteroid API client"
@@ -34,13 +39,114 @@ package = "com.meteroid"
 [csharp]
 package = "Meteroid"
 
-# `page`/`per_page` lists, 0-indexed, answering `pagination_meta`.
-[[pagination]]
-page = "page"
-total_pages = "pagination_meta.total_pages"
-first_page = 0
+# Each SDK is served at the API version it was generated from.
+[headers]
+Meteroid-Version = "{info.version}"
 
-# `offset`/`limit` lists (batch job failures), answering `total_count`.
-[[pagination]]
-offset = "offset"
-total = "total_count"
+# The names each SDK keeps for the whole v2 line, where tags or operation ids read badly.
+[resources]
+get_me = "me"
+list_resource_types = "resource_types"
+create_resource_type = "resource_types"
+get_resource_type = "resource_types"
+update_resource_type = "resource_types"
+archive_resource_type = "resource_types"
+unarchive_resource_type = "resource_types"
+list_custom_property_definitions = "custom_property_definitions"
+create_custom_property_definition = "custom_property_definitions"
+get_custom_property_definition = "custom_property_definitions"
+update_custom_property_definition = "custom_property_definitions"
+archive_custom_property_definition = "custom_property_definitions"
+unarchive_custom_property_definition = "custom_property_definitions"
+extend_trial = "subscriptions.trial"
+end_trial = "subscriptions.trial"
+preview_trial_end = "subscriptions.trial"
+list_entitlement_overrides = "entitlements.overrides"
+create_entitlement_override = "entitlements.overrides"
+get_entitlement_override = "entitlements.overrides"
+update_entitlement_override = "entitlements.overrides"
+delete_entitlement_override = "entitlements.overrides"
+
+list_retention_offers = "cancellation_flow.retention_offers"
+create_retention_offer = "cancellation_flow.retention_offers"
+get_retention_offer = "cancellation_flow.retention_offers"
+update_retention_offer = "cancellation_flow.retention_offers"
+archive_retention_offer = "cancellation_flow.retention_offers"
+list_retention_reasons = "cancellation_flow.retention_reasons"
+create_retention_reason = "cancellation_flow.retention_reasons"
+get_retention_reason = "cancellation_flow.retention_reasons"
+update_retention_reason = "cancellation_flow.retention_reasons"
+archive_retention_reason = "cancellation_flow.retention_reasons"
+reorder_retention_reasons = "cancellation_flow.retention_reasons"
+
+[methods]
+report_customer_milestone = "report_milestone"
+delete_customer_milestone = "delete_milestone"
+list_custom_property_definitions = "list"
+create_custom_property_definition = "create"
+get_custom_property_definition = "retrieve"
+update_custom_property_definition = "update"
+archive_custom_property_definition = "archive"
+unarchive_custom_property_definition = "unarchive"
+list_resource_types = "list"
+create_resource_type = "create"
+get_resource_type = "retrieve"
+update_resource_type = "update"
+archive_resource_type = "archive"
+unarchive_resource_type = "unarchive"
+extend_trial = "extend"
+end_trial = "end"
+preview_trial_end = "preview_end"
+apply_subscription_offer = "apply_offer"
+preview_cancellation = "preview_cancellation"
+revoke_cancellation = "revoke_cancellation"
+end_subscription_grant = "end_grant"
+get_subscription_schedule = "retrieve"
+revoke_scheduled_change = "revoke"
+edit_subscription_phases = "edit"
+start_cancellation_flow = "start"
+accept_retention_offer = "accept_offer"
+confirm_cancellation = "confirm"
+submit_cancellation_reason = "submit_reason"
+check_entitlement = "check"
+check_entitlement_by_query = "check_by_query"
+report_entitlement_usage = "report_usage"
+get_entitlement = "retrieve"
+get_customer_entitlements = "list_for_customer"
+get_customer_entitlement = "retrieve_for_customer"
+list_subscription_entitlements = "list_for_subscription"
+get_subscription_entitlement = "retrieve_for_subscription"
+list_entitlement_overrides = "list"
+create_entitlement_override = "create"
+get_entitlement_override = "retrieve"
+update_entitlement_override = "update"
+delete_entitlement_override = "delete"
+get_customer_usage = "retrieve_for_customer"
+get_subscription_usage = "retrieve_for_subscription"
+get_customer_usage_costs = "list_for_customer"
+get_subscription_usage_costs = "list_for_subscription"
+list_customer_usage_events = "list_for_customer"
+list_subscription_usage_events = "list_for_subscription"
+create_top_up = "create_top_up"
+list_credit_ledger = "list_ledger"
+sign_offline_license = "sign_offline"
+get_signing_keys = "list_signing_keys"
+get_activation_code = "retrieve_activation_code"
+
+list_retention_offers = "list"
+create_retention_offer = "create"
+get_retention_offer = "retrieve"
+update_retention_offer = "update"
+archive_retention_offer = "archive"
+list_retention_reasons = "list"
+create_retention_reason = "create"
+get_retention_reason = "retrieve"
+update_retention_reason = "update"
+archive_retention_reason = "archive"
+reorder_retention_reasons = "reorder"
+get_retention_settings = "retrieve_settings"
+update_retention_settings = "update_settings"
+
+# `Me` would make the `me` resource `meApi`.
+[models]
+Me = "Caller"
