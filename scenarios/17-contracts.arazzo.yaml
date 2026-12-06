@@ -297,22 +297,22 @@ workflows:
             plan: "ct-edit-{$inputs.run}"
             external_id: "ct-edit-{$inputs.run}"
             invoicing: { charge_automatically: false }
-            phases: [{ offset_months: 1, label: List, charges: [{ plan_charge: "ct-edit-platform-{$inputs.run}", price: "300" }] }]
-        successCriteria: [{ condition: $statusCode == 201 }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/charges/0/plan_charge != null
         outputs:
           renewal: $response.body#/current_period/end
-      # A timeline edit names the plan's charge by its id, which only a phase of the timeline shows.
+          # A timeline edit names a charge of the plan by its id, as the subscription reads it.
+          charge: $response.body#/charges/0/plan_charge
       - stepId: before
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/length == 1
-          - condition: $response.body#/phases/0/start_date == $steps.subscribe.outputs.renewal
+          - condition: $response.body#/phases/length == 0
           - condition: $response.body#/term == null
         outputs:
           total: $response.body#/projection/total
-          charge: $response.body#/phases/0/charges/0/plan_charge
           year_end: $response.body#/projection/end_date
       - stepId: preview
         operationId: preview_subscription_phases
@@ -322,19 +322,19 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.subscribe.outputs.charge, price: "360" }] }
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/projection/total != $steps.before.outputs.total
         outputs:
           total: $response.body#/projection/total
       # A preview writes nothing.
-      - stepId: still-list
+      - stepId: still-none
         operationId: get_subscription_phases
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/0/label == "List"
+          - condition: $response.body#/phases/length == 0
           - condition: $response.body#/projection/total == $steps.before.outputs.total
       # A term ending in the past is refused, and the whole batch with it: the ramp too.
       - stepId: refused-batch
@@ -347,7 +347,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.subscribe.outputs.charge, price: "360" }] }
               - { type: set_term, term: { term_end: "2000-01-01", auto_renew: false } }
         successCriteria:
           - condition: $statusCode == 422
@@ -356,7 +356,7 @@ workflows:
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/phases/0/label == "List"
+          - condition: $response.body#/phases/length == 0
           - condition: $response.body#/term == null
       - stepId: edit
         operationId: edit_subscription_phases
@@ -368,7 +368,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.subscribe.outputs.charge, price: "360" }] }
               - { type: set_term, term: { term_end: $steps.before.outputs.year_end, auto_renew: true, renewal_months: 12, notice_days: 0 } }
         successCriteria:
           - condition: $statusCode == 200
@@ -389,7 +389,7 @@ workflows:
             ops:
               - type: set_phases
                 phases:
-                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.before.outputs.charge, price: "360" }] }
+                  - { start_date: $steps.subscribe.outputs.renewal, label: Year 1 price, charges: [{ plan_charge: $steps.subscribe.outputs.charge, price: "360" }] }
               - { type: set_term, term: { term_end: $steps.before.outputs.year_end, auto_renew: true, renewal_months: 12, notice_days: 0 } }
         successCriteria:
           - condition: $statusCode == 200
@@ -514,6 +514,8 @@ workflows:
           - condition: $response.body#/projection/invoices/6/total == 200000
           - condition: $response.body#/term/auto_renew == true
           - condition: $response.body#/term/notice_days == 30
+          - condition: $response.body#/term/cancellation/type == "with_fee"
+          - condition: $response.body#/term/cancellation/fee/amount == 250000
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: contract-offer-mid-phase-licensed
@@ -623,7 +625,7 @@ workflows:
   - workflowId: contract-lock-in-licensed
     summary: >-
       A 12-month term cancellable only at its end: an earlier cancellation is refused, one at the
-      term's end is scheduled (needs a license).
+      term's end is scheduled; an operator then ends it early, with a reason (needs a license).
     inputs: { $ref: "#/components/inputs/run" }
     x-security:
       - schemeName: bearer_auth
@@ -706,6 +708,32 @@ workflows:
           - condition: $statusCode == 200
           - condition: $response.body#/status == "scheduled"
           - condition: $response.body#/effective_date == $steps.timeline.outputs.term_end
+      # An operator may end it early, with a reason: the preview says from when it would be free.
+      - stepId: preview-early
+        operationId: preview_cancellation
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
+        requestBody:
+          payload:
+            when: { type: immediate }
+            end_term_early: { reason: Customer acquired by a competitor, waive_charges: true }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/early_termination/free_on == $steps.timeline.outputs.term_end
+          - condition: $response.body#/early_termination/cancellation/type == "at_term_end"
+      # Ended now, it replaces the cancellation scheduled at the term's end.
+      - stepId: end-early
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-lock-end-early-{$inputs.run}" }
+        requestBody:
+          payload:
+            when: { type: immediate }
+            reason: Budget cut
+            end_term_early: { reason: Customer acquired by a competitor, waive_charges: true }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: contract-termination-fee-licensed
@@ -759,6 +787,8 @@ workflows:
         requestBody: { payload: { when: { type: immediate } } }
         successCriteria:
           - condition: $statusCode == 200
+          - condition: $response.body#/early_termination/fee/amount == 30000
+          - condition: $response.body#/early_termination/cancellation/type == "with_fee"
       - stepId: cancel-now
         operationId: cancel_subscription
         parameters:
@@ -780,6 +810,16 @@ workflows:
           - condition: $response.body#/lines/length == 1
           - condition: $response.body#/lines/0/name == "Early termination fee"
           - condition: $response.body#/lines/0/billing == "one_time"
+      # The fee is a contract charge of the subscription, not one of its charges.
+      - stepId: contract-charge
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-fee-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/charges/length == 1
+          - condition: $response.body#/contract_charges/length == 1
+          - condition: $response.body#/contract_charges/0/type == "termination_fee"
+          - condition: $response.body#/contract_charges/0/amount/amount == 30000
 
   # ---------------------------------------------------------------------------------------------
   - workflowId: contract-opt-out-notice-licensed
@@ -862,3 +902,119 @@ workflows:
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/term/auto_renew == false
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: contract-plan-template-licensed
+    summary: >-
+      A plan sold with its contract: a launch price for three months, then list, and a default
+      12-month term locked to its end. A subscription that states neither gets both (needs a
+      license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: platform-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-tpl-platform-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-product
+        operationId: create_product
+        requestBody: { payload: { code: "ct-tpl-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: ct_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "ct-tpl-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "ct-tpl-platform-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "500" } }]
+                - product: "ct-tpl-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: ct_seats }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "40" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # The draft's template names its charges by product code.
+      - stepId: template
+        operationId: set_plan_draft_phases
+        parameters: [{ name: id_or_code, in: path, value: "ct-tpl-{$inputs.run}" }]
+        requestBody:
+          payload:
+            phases:
+              - offset_months: 0
+                label: Launch
+                charges: [{ plan_charge: "ct-tpl-seats-{$inputs.run}", price: "20" }]
+                promotions: [{ type: discount, discount: { type: percentage, percent: "50" }, months: 1 }]
+              - { offset_months: 3, label: List }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/phases/length == 2
+      - stepId: default-term
+        operationId: set_plan_draft_term
+        parameters: [{ name: id_or_code, in: path, value: "ct-tpl-{$inputs.run}" }]
+        requestBody:
+          payload: { term_months: 12, auto_renew: false, cancellation: { type: at_term_end } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/term/term_months == 12
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "ct-tpl-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/phases/length == 2
+          - condition: $response.body#/version/phases/0/label == "Launch"
+          - condition: $response.body#/version/phases/0/charges/0/plan_charge == "ct-tpl-seats-{$inputs.run}"
+          - condition: $response.body#/version/phases/1/offset_months == 3
+          - condition: $response.body#/version/term/term_months == 12
+          - condition: $response.body#/version/term/cancellation/type == "at_term_end"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "ct-tpl-{$inputs.run}", name: Template Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # No phases, no term: the plan's.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "ct-tpl-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "ct-tpl-{$inputs.run}"
+            plan: "ct-tpl-{$inputs.run}"
+            external_id: "ct-tpl-{$inputs.run}"
+            quantities: { ct_seats: "5" }
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Launch is listed for its promotion; 500 + 5 x 20 at half price the first month, then
+      # 500 + 5 x 20 until month three, then 500 + 5 x 40.
+      - stepId: timeline
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "ct-tpl-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phases/length == 2
+          - condition: $response.body#/phases/0/label == "Launch"
+          - condition: $response.body#/phases/1/label == "List"
+          - condition: $response.body#/term/auto_renew == false
+          - condition: $response.body#/term/cancellation/type == "at_term_end"
+          - condition: $response.body#/projection/invoices/0/total == 30000
+          - condition: $response.body#/projection/invoices/1/total == 60000
+          - condition: $response.body#/projection/invoices/3/total == 70000
+      # Locked by the plan's term.
+      - stepId: cancel-now
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "ct-tpl-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "ct-tpl-cancel-now-{$inputs.run}" }
+        requestBody: { payload: { when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 409

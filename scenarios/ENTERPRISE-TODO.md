@@ -5,9 +5,8 @@ found to do in `meteroid-oss/enterprise`. Items 1 to 12 were found on `main` at 
 enterprise #979 (merged 2026-12-05, on `main` at `e5fde542`) closed all of them but item 8. Paths
 are relative to the enterprise repo; `meteroid-rest` is `modules/meteroid/crates/meteroid-rest`.
 
-**Open: item 8 only.** Everything else is done, waiting for #979 to reach the `alpha`/`tip` images:
-then sdks-root syncs `openapi.json` and pushes the scenarios that use the new API (`17-contracts`
-edits, `18-self-serve`), and CI should go 14 of 14 (today 13: Respect's clock pass fails on item 2).
+**Open: item 8 only.** Everything else is done and in the `tip` images; sdks-root's `openapi.json`
+is synced from `e5fde542`, with the scenarios that use the new API (`17-contracts`, `18-self-serve`).
 
 ---
 

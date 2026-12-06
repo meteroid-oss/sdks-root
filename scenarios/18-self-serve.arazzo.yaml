@@ -1,0 +1,173 @@
+arazzo: 1.0.1
+info:
+  title: Self-serve
+  version: 0.1.0
+  description: >
+    What a customer meets on their own (Enterprise): the cancel flow that asks a leaving customer
+    why and offers them to stay, configured through the API (its settings, the offers, the reasons
+    in their order), and the sign-up plan a new customer starts on. The flow itself runs in the
+    customer portal; the sign-up journey is set in the dashboard. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: retention-flow-setup-licensed
+    summary: >-
+      The cancel flow is set up: a discount offered to customers leaving for its price, a call
+      offered to those missing a feature, the reasons ordered, the flow turned on, then wound down
+      (needs a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: settings-before
+        operationId: get_retention_settings
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: coupon
+        operationId: create_coupon
+        requestBody:
+          payload:
+            code: "STAY30-{$inputs.run}"
+            discount: { type: percentage, percent: "30" }
+            duration: { type: months, months: 3 }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: discount-offer
+        operationId: create_retention_offer
+        requestBody:
+          payload:
+            kind: coupon
+            title: 30% off for three months
+            description: Stay with us at a lower price while you get more out of it.
+            coupon: "STAY30-{$inputs.run}"
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/kind == "coupon"
+          - condition: $response.body#/coupon/code == "STAY30-{$inputs.run}"
+          - condition: $response.body#/archived == false
+        outputs:
+          id: $response.body#/id
+      - stepId: call-offer
+        operationId: create_retention_offer
+        requestBody: { payload: { kind: contact, title: Talk to us about what's missing } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/kind == "contact"
+        outputs:
+          id: $response.body#/id
+      # A contact offer names no target: one given a coupon is refused.
+      - stepId: offer-mismatched
+        operationId: create_retention_offer
+        requestBody: { payload: { kind: contact, title: Call us, coupon: "STAY30-{$inputs.run}" } }
+        successCriteria: [{ condition: $statusCode == 422 }]
+      - stepId: too-expensive
+        operationId: create_retention_reason
+        requestBody: { payload: { label: "Too expensive ({$inputs.run})", offer: $steps.discount-offer.outputs.id } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/offer == $steps.discount-offer.outputs.id
+        outputs:
+          id: $response.body#/id
+      - stepId: missing-feature
+        operationId: create_retention_reason
+        requestBody: { payload: { label: "Missing a feature ({$inputs.run})", offer: $steps.call-offer.outputs.id } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      # Every live reason, in its new order.
+      - stepId: reorder
+        operationId: reorder_retention_reasons
+        requestBody: { payload: { ids: [$steps.missing-feature.outputs.id, $steps.too-expensive.outputs.id] } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/0/id == $steps.missing-feature.outputs.id
+          - condition: $response.body#/data/1/id == $steps.too-expensive.outputs.id
+      - stepId: turn-on
+        operationId: update_retention_settings
+        requestBody: { payload: { enabled: true, offer_cooldown_days: 90 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/enabled == true
+          - condition: $response.body#/offer_cooldown_days == 90
+      - stepId: cooldown-refused
+        operationId: update_retention_settings
+        requestBody: { payload: { offer_cooldown_days: 4000 } }
+        successCriteria: [{ condition: $statusCode == 422 }]
+      # Wound down: the flow off, the reasons and offers archived.
+      - stepId: turn-off
+        operationId: update_retention_settings
+        requestBody: { payload: { enabled: false } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/enabled == false
+          - condition: $response.body#/offer_cooldown_days == 90
+      - stepId: archive-too-expensive
+        operationId: archive_retention_reason
+        parameters: [{ name: id, in: path, value: $steps.too-expensive.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/archived == true
+      - stepId: archive-missing-feature
+        operationId: archive_retention_reason
+        parameters: [{ name: id, in: path, value: $steps.missing-feature.outputs.id }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: archive-discount-offer
+        operationId: archive_retention_offer
+        parameters: [{ name: id, in: path, value: $steps.discount-offer.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/archived == true
+      - stepId: archive-call-offer
+        operationId: archive_retention_offer
+        parameters: [{ name: id, in: path, value: $steps.call-offer.outputs.id }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # An archived offer is not edited.
+      - stepId: archived-not-edited
+        operationId: update_retention_offer
+        parameters: [{ name: id, in: path, value: $steps.discount-offer.outputs.id }]
+        requestBody: { payload: { title: 40% off } }
+        successCriteria: [{ condition: $statusCode == 404 }]
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: signup-needs-a-journey-licensed
+    summary: >-
+      A customer created with `signup` starts on the sign-up plan of its product family's
+      journey; a family without one is refused, and the customer is not created (needs a
+      license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: family
+        operationId: create_product_family
+        requestBody: { payload: { code: "ss-family-{$inputs.run}", name: Self-serve } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: signup-refused
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "ss-signup-{$inputs.run}"
+            name: Signup Co
+            currency: USD
+            signup: { product_family: "ss-family-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 422
+          - condition: $response.body#/code == "validation_failed"
+      # Both or neither: the customer was not created.
+      - stepId: not-created
+        operationId: get_customer
+        parameters: [{ name: id_or_external_id, in: path, value: "ss-signup-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 404 }]
