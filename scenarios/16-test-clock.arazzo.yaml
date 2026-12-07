@@ -1047,8 +1047,8 @@ workflows:
 
   - workflowId: clock-card-decline-recovered
     summary: >-
-      A renewal declined for insufficient funds is retried 3 days later (the default dunning); the
-      customer saves a new card meanwhile, and the retry pays it.
+      A renewal declined for insufficient funds is retried when the invoice says, 3 days later (the
+      default dunning); the customer saves a new card meanwhile, and the retry pays it.
     inputs: { $ref: "#/components/inputs/run" }
     x-security:
       - schemeName: $sourceDescriptions.meteroid.bearer_auth
@@ -1087,7 +1087,6 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/default == true
-      # Due 5 days after its issue: the due date is past the first retry, which nothing else reads.
       - stepId: subscribe
         operationId: create_subscription
         parameters: [{ name: Idempotency-Key, in: header, value: "tc-recover-sub-{$inputs.run}" }]
@@ -1096,7 +1095,7 @@ workflows:
             customer: "tc-recover-{$inputs.run}"
             plan: "tc-recover-{$inputs.run}"
             external_id: "tc-recover-{$inputs.run}"
-            invoicing: { charge_automatically: true, net_terms: 5 }
+            invoicing: { charge_automatically: true }
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/status == "active"
@@ -1163,6 +1162,7 @@ workflows:
         outputs:
           id: $response.body#/data/1/id
           due_date: $response.body#/data/1/due_date
+      # One automatic charge failed, a retry planned: the invoice says when.
       - stepId: declined-payment
         operationId: get_invoice
         parameters: [{ name: id, in: path, value: $steps.renewal-declined.outputs.id }]
@@ -1170,6 +1170,11 @@ workflows:
           - condition: $statusCode == 200
           - condition: $response.body#/payments/length == 1
           - condition: $response.body#/payments/0/status == "failed"
+          - condition: $response.body#/payment_attempt_count == 1
+          - condition: $response.body#/dunning_status == "retrying"
+          - condition: $response.body#/next_payment_attempt_at != null
+        outputs:
+          next_attempt: $response.body#/next_payment_attempt_at
       - stepId: still-active-while-retrying
         operationId: get_subscription
         parameters: [{ name: id_or_external_id, in: path, value: "tc-recover-{$inputs.run}" }]
@@ -1182,10 +1187,9 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/default == true
-      # The due date, 5 days after the issue: the retry, 3 days after the decline, has run.
       - stepId: retry-day
         operationId: advance_test_clock
-        requestBody: { payload: { to: "{$steps.renewal-declined.outputs.due_date}T23:00:00Z", wait: false } }
+        requestBody: { payload: { to: $steps.declined-payment.outputs.next_attempt, wait: false } }
         successCriteria:
           - condition: $statusCode == 202
       - stepId: retry-day-settled
@@ -1205,6 +1209,7 @@ workflows:
           - condition: $response.body#/amount_paid == 2500
           - condition: $response.body#/amount_due == 0
           - condition: $response.body#/payments/length == 2
+          - condition: $response.body#/payment_attempt_count == 1
         onFailure:
           - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: active
@@ -1216,8 +1221,9 @@ workflows:
 
   - workflowId: clock-card-retries-exhausted
     summary: >-
-      Every retry of a declined invoice fails: after the default 3, 5 and 7 days it is left due,
-      and the subscription, which the default policy keeps, stays active.
+      Every retry of a declined invoice fails: the clock follows each retry the invoice plans (the
+      default 3, 5 and 7 days), then it is left due, and the subscription, which the default
+      policy keeps, stays active.
     inputs: { $ref: "#/components/inputs/run" }
     x-security:
       - schemeName: $sourceDescriptions.meteroid.bearer_auth
@@ -1256,7 +1262,6 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/default == true
-      # Due 17 days after its issue: past the last retry (3 + 5 + 7 = 15 days), before the renewal.
       - stepId: subscribe
         operationId: create_subscription
         parameters: [{ name: Idempotency-Key, in: header, value: "tc-dunned-sub-{$inputs.run}" }]
@@ -1265,7 +1270,7 @@ workflows:
             customer: "tc-dunned-{$inputs.run}"
             plan: "tc-dunned-{$inputs.run}"
             external_id: "tc-dunned-{$inputs.run}"
-            invoicing: { charge_automatically: true, net_terms: 17 }
+            invoicing: { charge_automatically: true }
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/status == "active"
@@ -1286,13 +1291,79 @@ workflows:
           - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
         outputs:
           id: $response.body#/data/0/id
-          due_date: $response.body#/data/0/due_date
-      - stepId: retries-run
+      - stepId: first-retry-planned
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.first-invoice-declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_attempt_count == 1
+          - condition: $response.body#/dunning_status == "retrying"
+          - condition: $response.body#/next_payment_attempt_at != null
+        onFailure:
+          - { name: wait-for-the-decline, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          next_attempt: $response.body#/next_payment_attempt_at
+      # Retry 1, 3 days after the decline: declined, the next 5 days later.
+      - stepId: first-retry
         operationId: advance_test_clock
-        requestBody: { payload: { to: "{$steps.first-invoice-declined.outputs.due_date}T23:00:00Z", wait: false } }
+        requestBody: { payload: { to: $steps.first-retry-planned.outputs.next_attempt, wait: false } }
         successCriteria:
           - condition: $statusCode == 202
-      - stepId: retries-run-settled
+      - stepId: first-retry-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: second-retry-planned
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.first-invoice-declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "errored"
+          - condition: $response.body#/payments/length == 2
+          - condition: $response.body#/payment_attempt_count == 2
+          - condition: $response.body#/dunning_status == "retrying"
+          - condition: $response.body#/next_payment_attempt_at != null
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          next_attempt: $response.body#/next_payment_attempt_at
+      # Retry 2, 5 days later: declined, the last one 7 days later.
+      - stepId: second-retry
+        operationId: advance_test_clock
+        requestBody: { payload: { to: $steps.second-retry-planned.outputs.next_attempt, wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      - stepId: second-retry-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: last-retry-planned
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.first-invoice-declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payments/length == 3
+          - condition: $response.body#/payment_attempt_count == 3
+          - condition: $response.body#/dunning_status == "retrying"
+          - condition: $response.body#/next_payment_attempt_at != null
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          next_attempt: $response.body#/next_payment_attempt_at
+      - stepId: last-retry
+        operationId: advance_test_clock
+        requestBody: { payload: { to: $steps.last-retry-planned.outputs.next_attempt, wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      - stepId: last-retry-settled
         operationId: get_test_clock
         successCriteria:
           - condition: $statusCode == 200
@@ -1312,7 +1383,11 @@ workflows:
           - condition: $response.body#/amount_due == 2500
           - condition: $response.body#/payments/length == 4
           - condition: $response.body#/payments/3/status == "failed"
-      # Without the Enterprise dunning policy (dashboard only) nothing cancels it: it stays active.
+          - condition: $response.body#/payment_attempt_count == 4
+          - condition: $response.body#/dunning_status == "exhausted"
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+      # The default policy's `when_exhausted: none`: nothing cancels it, it stays active.
       - stepId: kept
         operationId: get_subscription
         parameters: [{ name: id_or_external_id, in: path, value: "tc-dunned-{$inputs.run}" }]
@@ -1327,6 +1402,152 @@ workflows:
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/data/length == 1
+
+  - workflowId: clock-card-dunning-paused
+    summary: >-
+      A declined invoice's automatic collection is turned off mid-dunning while the customer sorts
+      out its card: the planned retry passes without a charge; turned back on with a new card, the
+      invoice is charged at once.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-paused-{$inputs.run}", name: Workspace } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-paused-{$inputs.run}"
+            name: Starter
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-paused-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "25" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-paused-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-paused-{$inputs.run}", name: Paused Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-paused-{$inputs.run}", outcome: insufficient_funds } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/default == true
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-paused-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-paused-{$inputs.run}"
+            plan: "tc-paused-{$inputs.run}"
+            external_id: "tc-paused-{$inputs.run}"
+            invoicing: { charge_automatically: true }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+        outputs:
+          id: $response.body#/id
+      - stepId: declined
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/payment_status == "errored"
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          id: $response.body#/data/0/id
+      - stepId: retry-planned
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_attempt_count == 1
+          - condition: $response.body#/dunning_status == "retrying"
+          - condition: $response.body#/next_payment_attempt_at != null
+        onFailure:
+          - { name: wait-for-the-decline, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          next_attempt: $response.body#/next_payment_attempt_at
+      - stepId: paused
+        operationId: update_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { auto_collection: false }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/auto_collection == false
+          - condition: $response.body#/dunning_status == "paused"
+      # Past the retry it had planned: no charge is made.
+      - stepId: retry-day
+        operationId: advance_test_clock
+        requestBody: { payload: { to: $steps.retry-planned.outputs.next_attempt, wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      - stepId: retry-day-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: not-charged
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "errored"
+          - condition: $response.body#/amount_due == 2500
+          - condition: $response.body#/payments/length == 1
+          - condition: $response.body#/payment_attempt_count == 1
+          - condition: $response.body#/dunning_status == "paused"
+      - stepId: new-card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-paused-{$inputs.run}", outcome: succeeds } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/default == true
+      # Back on, its retry overdue: planned at once, and made by the billing controller.
+      - stepId: resumed
+        operationId: update_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { auto_collection: true }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/auto_collection == true
+      - stepId: charged
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_paid == 2500
+          - condition: $response.body#/payments/length == 2
+          - condition: $response.body#/payments/1/status == "settled"
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 30 }
+      - stepId: active
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-paused-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
 
   # ---------------------------------------------------------------------------------------------
   # A price rise sent to the live subscriptions of a plan (Enterprise rollouts).
@@ -1961,3 +2182,135 @@ workflows:
         successCriteria:
           - condition: $statusCode == 409
           - condition: $response.body#/code == "subscription_ended"
+
+  # Last: it sets the tenant's dunning policy, and sets the default back at its end.
+  - workflowId: clock-card-retries-cancel-subscription
+    summary: >-
+      Under a dunning policy of one retry 2 days after a decline, then the subscription cancelled:
+      the retry fails, the retries are exhausted, and the subscription is cancelled, its invoice
+      still due.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: policy
+        operationId: update_dunning_policy
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { retries: [{ delay_days: 2 }], when_exhausted: cancel_subscription }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/customized == true
+          - condition: $response.body#/retries/length == 1
+          - condition: $response.body#/retries/0/delay_days == 2
+          - condition: $response.body#/when_exhausted == "cancel_subscription"
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-dunning-cancel-{$inputs.run}", name: Workspace } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-dunning-cancel-{$inputs.run}"
+            name: Starter
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-dunning-cancel-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "25" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-dunning-cancel-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-dunning-cancel-{$inputs.run}", name: Lapsed Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-dunning-cancel-{$inputs.run}", outcome: insufficient_funds } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/default == true
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-dunning-cancel-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-dunning-cancel-{$inputs.run}"
+            plan: "tc-dunning-cancel-{$inputs.run}"
+            external_id: "tc-dunning-cancel-{$inputs.run}"
+            invoicing: { charge_automatically: true }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+        outputs:
+          id: $response.body#/id
+      - stepId: declined
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/payment_status == "errored"
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          id: $response.body#/data/0/id
+      - stepId: retry-planned
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_attempt_count == 1
+          - condition: $response.body#/dunning_status == "retrying"
+          - condition: $response.body#/next_payment_attempt_at != null
+        onFailure:
+          - { name: wait-for-the-decline, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          next_attempt: $response.body#/next_payment_attempt_at
+      - stepId: retry-day
+        operationId: advance_test_clock
+        requestBody: { payload: { to: $steps.retry-planned.outputs.next_attempt, wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      - stepId: retry-day-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: exhausted
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.declined.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payments/length == 2
+          - condition: $response.body#/payment_attempt_count == 2
+          - condition: $response.body#/dunning_status == "exhausted"
+          - condition: $response.body#/amount_due == 2500
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: cancelled
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-dunning-cancel-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "cancelled"
+        onFailure:
+          - { name: wait-for-the-cancellation, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: default-policy-back
+        operationId: update_dunning_policy
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { retries: [{ delay_days: 3 }, { delay_days: 5 }, { delay_days: 7 }], when_exhausted: none }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/retries/length == 3
+          - condition: $response.body#/when_exhausted == "none"
