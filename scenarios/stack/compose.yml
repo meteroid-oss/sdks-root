@@ -1,10 +1,11 @@
 # A throwaway Meteroid the scenarios run against: the `tip` images (or METEROID_VERSION), with the
-# deploy compose's settings (enterprise `docker/deploy/docker-compose.yml`), an instance and API key
-# bootstrapped on start, and no volumes. Start it with `up.sh`, which also gets the key.
+# deploy compose's settings (enterprise `docker/deploy/docker-compose.yml`), an instance bootstrapped
+# on start with the fixed API key below, and no volumes. Start it with `up.sh`, which waits until
+# it serves.
 #
 #   TEST_CLOCK_ENABLED=true             the test clock, for the `clock-…` workflows
-#   LICENSE_ACTIVATION_CODE=…           an ephemeral license from Meteroid's issuer (`up.sh` passes it):
-#                                       needed by the clock and by the `-licensed` workflows
+#   LICENSE_ACTIVATION_CODE=…           an ephemeral license from Meteroid's issuer: needed by the
+#                                       clock and by the `-licensed` workflows
 #
 # Docker Hub images come through mirror.gcr.io, which doesn't rate-limit pulls.
 name: meteroid-scenarios
@@ -50,6 +51,8 @@ x-meteroid: &meteroid
   METEROID_DEPLOYMENT: docker-compose
   # The worker and metering need it too: metering accepts events at the clock's present.
   TEST_CLOCK_ENABLED: ${TEST_CLOCK_ENABLED:-false}
+  # Passed on only when set: the worker redeems it, the API then loads the license it stored.
+  LICENSE_ACTIVATION_CODE:
   # The issuer LICENSE_ACTIVATION_CODE is redeemed against (production's by default).
   LICENSE_SERVER_URL: ${LICENSE_SERVER_URL:-https://api.meteroid.com}
 
@@ -116,22 +119,16 @@ services:
       redis: { condition: service_started }
       topics: { condition: service_completed_successfully }
       object-store-init: { condition: service_completed_successfully }
-    ports: ["${METEROID_PORT:-8084}:8084"]
+    ports: ["127.0.0.1:${METEROID_PORT:-8084}:8084"]
     environment:
       <<: *meteroid
       INSTANCE_BOOTSTRAP_ENABLED: "true"
       INSTANCE_BOOTSTRAP_EMAIL: scenarios@meteroid.test
       INSTANCE_BOOTSTRAP_PASSWORD: scenarios-password-1!
-      # Written once the instance exists: METEROID_API_KEY=… (the image runs as a non-root user,
-      # so `up.sh` makes ./out writable).
-      INSTANCE_BOOTSTRAP_OUTPUT_PATH: /out/bootstrap.env
-    env_file:
-      # LICENSE_ACTIVATION_CODE, when `up.sh` has one: the worker redeems it, the API then loads
-      # the license it stored.
-      - { path: ./out/license.env, required: false }
-    volumes:
-      - ./out:/out
-      - object-store:/data/object-store
+      # Public on purpose: the instance is thrown away and serves on localhost only. The format
+      # is checked: `pv_dev_`, 28+ base62 characters, `/`, the token id (a UUID) in base62.
+      INSTANCE_BOOTSTRAP_API_KEY: pv_dev_ScenariosOnlyNotASecret00000/31pJ0MxV7CETvJsY9Jku0
+    volumes: [object-store:/data/object-store]
     healthcheck:
       test: ["CMD", "/bin/grpc_health_probe", "-addr=:50061"]
       interval: 2s
@@ -142,8 +139,6 @@ services:
     image: ghcr.io/meteroid-oss/meteroid-worker:${METEROID_VERSION:-tip}
     depends_on: { meteroid-api: { condition: service_healthy } }
     environment: *meteroid
-    env_file:
-      - { path: ./out/license.env, required: false }
     restart: on-failure
     volumes: [object-store:/data/object-store]
     logging: *logging

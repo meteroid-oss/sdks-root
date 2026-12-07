@@ -17,7 +17,9 @@ the `tip` images:
 ## Run
 
 `stack/up.sh` starts a fresh instance (`stack/compose.yml`: the `tip` images, or
-`METEROID_VERSION`) with a tenant and a key, and prints the env both runners read:
+`METEROID_VERSION`) with a tenant and a fixed API key, waits until it serves, and prints the env
+both runners read. The key is in `stack/compose.yml` (`INSTANCE_BOOTSTRAP_API_KEY`), so
+`docker compose -f scenarios/stack/compose.yml up` works too:
 
 ```sh
 set -a; eval "$(scenarios/stack/up.sh)"; set +a
@@ -32,7 +34,7 @@ docker compose -p meteroid-scenarios down -v                        # stop it
 ```
 
 The `clock-…` workflows need an instance of their own, with the test clock and an ephemeral
-license (`up.sh` passes `LICENSE_ACTIVATION_CODE` on), then run alone:
+license (`LICENSE_ACTIVATION_CODE`, passed on to the instance), then run alone:
 
 ```sh
 set -a; eval "$(TEST_CLOCK_ENABLED=true LICENSE_ACTIVATION_CODE=… scenarios/stack/up.sh)"; set +a

@@ -2,7 +2,7 @@
 # Runs the scenarios against a live Meteroid over HTTP with Redocly Respect, which also checks every
 # response against the spec's schema.
 #
-#   METEROID_BASE_URL=http://localhost:8084 METEROID_API_KEY=sk_… scenarios/run.sh [respect args…]
+#   METEROID_BASE_URL=http://localhost:8084 METEROID_API_KEY=pv_… scenarios/run.sh [respect args…]
 #
 # SPEC=<path> runs them against another spec than ../openapi.json (e.g. enterprise's
 # ee/spec/api/v2/openapi.json before it is pushed here). Extra arguments go to `respect`, e.g.

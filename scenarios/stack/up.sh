@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts a fresh stack (compose.yml) and prints what the scenarios need, as lines for $GITHUB_ENV
-# or `export`:
+# Starts a fresh stack (compose.yml), waits until it serves, and prints what the scenarios need, as
+# lines for $GITHUB_ENV or `export`:
 #
 #   METEROID_BASE_URL, METEROID_API_KEY        for run.sh (Respect)
 #   METEROID_TEST_BASE_URL, METEROID_TEST_API_KEY, METEROID_TEST_INPUT_*
@@ -17,14 +17,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 compose=(docker compose -f "$here/compose.yml")
 port="${METEROID_PORT:-8084}"
 base="http://localhost:$port"
-
-"${compose[@]}" down -v --remove-orphans >&2 2>/dev/null || true
-rm -rf "$here/out"
-mkdir -p "$here/out"
-chmod 777 "$here/out"
-if [ -n "${LICENSE_ACTIVATION_CODE:-}" ]; then
-  (umask 077; printf 'LICENSE_ACTIVATION_CODE=%s\n' "$LICENSE_ACTIVATION_CODE" > "$here/out/license.env")
-fi
+# An empty code (a workflow without the secret) would be redeemed, and refused: pass none.
+[ -n "${LICENSE_ACTIVATION_CODE:-}" ] || unset LICENSE_ACTIVATION_CODE
 
 fail() {
   echo "::error::$1" >&2
@@ -32,6 +26,10 @@ fail() {
   "${compose[@]}" logs --tail 60 meteroid-api meteroid-worker metering-api >&2
   exit 1
 }
+
+"${compose[@]}" down -v --remove-orphans >&2 2>/dev/null || true
+key="$("${compose[@]}" config --format json | jq -r '.services["meteroid-api"].environment.INSTANCE_BOOTSTRAP_API_KEY')"
+me() { curl -fsS "$base/api/v2/me" -H "Authorization: Bearer $key" 2>/dev/null; }
 
 # The registries rate-limit per minute, and CI starts 14 of these at once: pull with backoff.
 for attempt in 1 2 3 4 5 6; do
@@ -41,28 +39,17 @@ for attempt in 1 2 3 4 5 6; do
   sleep $((attempt * 20))
 done
 "${compose[@]}" up -d --quiet-pull >&2
-# The API writes the file as its own user, readable by it only: read it through the container.
-read_key() {
-  "${compose[@]}" exec -T meteroid-api cat /out/bootstrap.env 2>/dev/null | sed -n 's/^METEROID_API_KEY=//p'
-}
-key=
-for _ in $(seq 300); do
-  key="$(read_key || true)"
-  [ -n "$key" ] && curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" && break
-  sleep 2
-done
-[ -n "$key" ] || fail "the API wrote no key to /out/bootstrap.env in 10 minutes"
-curl -fsS -o /dev/null "$base/api/v2/me" -H "Authorization: Bearer $key" \
-  || fail "the API doesn't answer $base/api/v2/me with its bootstrap key"
-echo "::add-mask::$key" >&2
+
+# The API installs the key once migrated and bootstrapped, before it listens.
+for _ in $(seq 300); do me >/dev/null && break; sleep 2; done
+me >/dev/null || fail "the API doesn't answer $base/api/v2/me with the bootstrap key in 10 minutes"
 
 # The worker redeems a license code in the background, against LICENSE_SERVER_URL, and every
 # process picks it up within seconds: wait until the API reports it on /api/v2/me.
-if [ -s "$here/out/license.env" ]; then
+if [ -n "${LICENSE_ACTIVATION_CODE:-}" ]; then
   condition=
   for _ in $(seq 90); do
-    condition="$(curl -fsS "$base/api/v2/me" -H "Authorization: Bearer $key" 2>/dev/null \
-      | jq -r '.instance.license.condition // ""' 2>/dev/null || true)"
+    condition="$(me | jq -r '.instance.license.condition // ""' 2>/dev/null || true)"
     [ "$condition" = licensed ] && break
     sleep 2
   done
@@ -85,10 +72,9 @@ healthy || fail "metering-api isn't healthy"
 [ "$("${compose[@]}" ps --format '{{.State}}' meteroid-worker)" = running ] || fail "meteroid-worker isn't running"
 
 if [ "${TEST_CLOCK_ENABLED:-false}" = true ]; then
-  status="$(curl -sS -o "$here/out/test_clock.json" -w '%{http_code}' "$base/api/v2/test_clock" \
-    -H "Authorization: Bearer $key")"
-  [ "$status" = 200 ] || fail "GET /api/v2/test_clock answered $status: $(cat "$here/out/test_clock.json")"
-  echo "test clock: $(cat "$here/out/test_clock.json")" >&2
+  clock="$(curl -sS -w '\n%{http_code}' "$base/api/v2/test_clock" -H "Authorization: Bearer $key")"
+  [ "${clock##*$'\n'}" = 200 ] || fail "GET /api/v2/test_clock answered ${clock##*$'\n'}: ${clock%$'\n'*}"
+  echo "test clock: ${clock%$'\n'*}" >&2
 fi
 
 month="$(date -u +%Y-%m-01)"
