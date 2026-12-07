@@ -713,6 +713,218 @@ workflows:
           - condition: $statusCode == 404
           - condition: $response.body#/code == "not_found"
 
+  # Delivered to `receiver` (scenarios/stack/compose.yml), which answers 2xx only to a valid
+  # Standard Webhooks signature for the secret in its URL: a succeeded delivery proves the signature.
+  - workflowId: business-webhooks-delivered
+    summary: >-
+      An endpoint subscribed to subscription, invoice and credit note events receives each, signed
+      with its secret; one holding a wrong secret is refused by the receiver.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: create
+        operationId: create_webhook_endpoint
+        parameters: [{ name: Idempotency-Key, in: header, value: "comm-biz-hook-{$inputs.run}" }]
+        requestBody:
+          payload:
+            url: http://receiver:8080/hook
+            description: "Business events {$inputs.run}"
+            event_types:
+              - subscription.created
+              - subscription.cancelled
+              - invoice.finalized
+              - invoice.paid
+              - invoice.voided
+              - credit_note.finalized
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/event_types/length == 6
+        outputs:
+          id: $response.body#/id
+          secret: $response.body#/secret
+      # The secret exists once the endpoint does: the receiver is told it in the URL.
+      - stepId: point-at-receiver
+        operationId: update_webhook_endpoint
+        parameters: [{ name: id, in: path, value: $steps.create.outputs.id }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { url: "http://receiver:8080/hook?secret={$steps.create.outputs.secret}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/disabled == false
+      - stepId: wrong-secret
+        operationId: create_webhook_endpoint
+        parameters: [{ name: Idempotency-Key, in: header, value: "comm-biz-hook-wrong-{$inputs.run}" }]
+        requestBody:
+          payload:
+            url: http://receiver:8080/hook?secret=whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+            event_types: [plan.archived]
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "comm-biz-{$inputs.run}", name: Phone numbers } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "comm-biz-{$inputs.run}"
+            name: Numbers
+            draft:
+              currency: USD
+              charges:
+                - product: "comm-biz-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "15" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "comm-biz-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "comm-biz-{$inputs.run}", name: Hooked Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # subscription.created, invoice.finalized
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "comm-biz-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "comm-biz-{$inputs.run}"
+            plan: "comm-biz-{$inputs.run}"
+            external_id: "comm-biz-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          id: $response.body#/data/0/id
+      # invoice.paid
+      - stepId: paid
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.invoice.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "comm-biz-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "WIRE-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+      # credit_note.finalized
+      - stepId: credit
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "comm-biz-note-{$inputs.run}" }]
+        requestBody: { payload: { invoice: $steps.invoice.outputs.id, type: credit_to_balance, reason: Outage credit } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # invoice.finalized, invoice.voided
+      - stepId: one-off
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "comm-biz-one-off-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "comm-biz-{$inputs.run}"
+            status: finalized
+            lines: [{ name: Number porting, quantity: "1", unit_price: "10" }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: void
+        operationId: void_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.one-off.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "comm-biz-void-{$inputs.run}" }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # subscription.cancelled
+      - stepId: cancel
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "comm-biz-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "comm-biz-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: immediate }, reason: Moved to another provider } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+
+      # The seven above at least (the tenant's other activity may add more), each answered 2xx
+      # by the receiver, none failing.
+      - stepId: delivered
+        operationId: list_webhook_deliveries
+        parameters:
+          - { name: id, in: path, value: $steps.create.outputs.id }
+          - { name: status, in: query, value: [succeeded] }
+          - { name: limit, in: query, value: 100 }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length >= 7
+        onFailure:
+          - { name: wait-for-deliveries, type: retry, retryAfter: 2, retryLimit: 30 }
+      - stepId: none-failing
+        operationId: list_webhook_deliveries
+        parameters:
+          - { name: id, in: path, value: $steps.create.outputs.id }
+          - { name: status, in: query, value: [failed] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 0
+      - stepId: endpoint-healthy
+        operationId: get_webhook_endpoint
+        parameters: [{ name: id, in: path, value: $steps.create.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/consecutive_failures == 0
+      - stepId: cancelled-event
+        operationId: list_webhook_events
+        parameters: [{ name: type, in: query, value: [subscription.cancelled] }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length > 0
+          - condition: $response.body#/data/0/type == "subscription.cancelled"
+
+      # Signed with another secret than the one the receiver holds: refused, retried.
+      - stepId: wrong-secret-test
+        operationId: send_test_webhook_event
+        parameters:
+          - { name: id, in: path, value: $steps.wrong-secret.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "comm-biz-hook-wrong-test-{$inputs.run}" }
+        successCriteria: [{ condition: $statusCode == 202 }]
+        outputs:
+          delivery: $response.body#/id
+      - stepId: wrong-secret-refused
+        operationId: get_webhook_delivery
+        parameters: [{ name: id, in: path, value: $steps.wrong-secret-test.outputs.delivery }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/last_response_status == 401
+          - condition: $response.body#/status != "succeeded"
+        onFailure:
+          - { name: wait-for-attempt, type: retry, retryAfter: 2, retryLimit: 15 }
+
+      - stepId: retire
+        operationId: archive_webhook_endpoint
+        parameters:
+          - { name: id, in: path, value: $steps.create.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "comm-biz-hook-archive-{$inputs.run}" }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: retire-wrong
+        operationId: archive_webhook_endpoint
+        parameters:
+          - { name: id, in: path, value: $steps.wrong-secret.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "comm-biz-hook-wrong-archive-{$inputs.run}" }
+        successCriteria: [{ condition: $statusCode == 200 }]
+
   - workflowId: usage-events-licensed
     summary: >-
       The developer's dashboard lists the rollups behind its usage, each with its cost (usage
