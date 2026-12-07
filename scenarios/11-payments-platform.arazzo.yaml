@@ -783,6 +783,196 @@ workflows:
           - condition: $statusCode == 409
           - condition: $response.body#/code == "invoice_not_finalized"
 
+  # The merchant pays its monthly platform fee by card through a checkout (the instance's test
+  # gateway), then gets it refunded.
+  - workflowId: card-payment-refunded
+    summary: >-
+      A platform fee paid by card is refunded in full with a credit note: the invoice is credited,
+      the card payment stays settled.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "pay-ref-fee-{$inputs.run}", name: Platform fee } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "pay-ref-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "pay-ref-fee-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "49" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "pay-ref-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-ref-{$inputs.run}", name: Corner Bakery, email: owner@bakery.example, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-ref-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-ref-{$inputs.run}"
+            plan: "pay-ref-{$inputs.run}"
+            activation: on_checkout
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+          session: $response.body#/checkout_session/id
+      - stepId: pay-by-card
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.subscribe.outputs.session }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "completed"
+      - stepId: paid
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 4900
+          - condition: $response.body#/data/0/payment_status == "paid"
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          invoice: $response.body#/data/0/id
+      # The whole 49.00 given back in money.
+      - stepId: refund
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-ref-note-{$inputs.run}" }]
+        requestBody:
+          payload:
+            invoice: $steps.paid.outputs.invoice
+            type: refund
+            reason: Merchant churned in the first week
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/type == "refund"
+          - condition: $response.body#/total < 0
+          - condition: $response.body#/refunded == 4900
+          - condition: $response.body#/credited == 0
+          - condition: $response.body#/debt_cancelled == 0
+        outputs:
+          id: $response.body#/id
+      - stepId: note-read
+        operationId: get_credit_note
+        parameters: [{ name: id, in: path, value: $steps.refund.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/invoice/id == $steps.paid.outputs.invoice
+          - condition: $response.body#/lines/length == 1
+      # The card payment reads no refund: v2 issues the refund note, but cannot send the money
+      # back through the provider (ENTERPRISE-TODO item 13). Flip to 4900 once it can.
+      - stepId: invoice-credited
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.paid.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "paid"
+          - condition: $response.body#/amount_paid == 4900
+          - condition: $response.body#/credit_notes/length == 1
+          - condition: $response.body#/credit_notes/0/id == $steps.refund.outputs.id
+          - condition: $response.body#/payments/length == 1
+          - condition: $response.body#/payments/0/status == "settled"
+          - condition: $response.body#/payments/0/amount_refunded == 0
+      # Refunded in full: nothing left to refund.
+      - stepId: refunded-once
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-ref-note-2-{$inputs.run}" }]
+        requestBody: { payload: { invoice: $steps.paid.outputs.invoice, type: refund } }
+        successCriteria:
+          - condition: $statusCode == 422 || $statusCode == 409
+
+  - workflowId: invoice-written-off
+    summary: >-
+      A merchant pays part of a setup invoice, then goes out of business: the rest is written off,
+      and the invoice takes no more payments.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: merchant
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "pay-wo-{$inputs.run}", name: Closed Diner, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: issued
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-wo-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-wo-{$inputs.run}"
+            status: finalized
+            lines: [{ name: Terminal setup, quantity: "1", unit_price: "250" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/total == 25000
+        outputs:
+          id: $response.body#/id
+      - stepId: part-paid
+        operationId: record_invoice_payment
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-wo-wire-{$inputs.run}" }
+        requestBody: { payload: { amount: 10000, reference: "WIRE-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payment_status == "partially_paid"
+          - condition: $response.body#/amount_due == 15000
+      # 250.00 - 100.00: 150.00 written off, the 100.00 received kept.
+      - stepId: write-off
+        operationId: mark_invoice_uncollectible
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-wo-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "uncollectible"
+          - condition: $response.body#/amount_paid == 10000
+          - condition: $response.body#/amount_due == 15000
+      - stepId: payment-refused
+        operationId: record_invoice_payment
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-wo-late-{$inputs.run}" }
+        requestBody: { payload: { amount: 15000 } }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "invoice_not_finalized"
+      - stepId: void-refused
+        operationId: void_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.issued.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "pay-wo-void-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "invoice_not_finalized"
+      - stepId: written-off-listed
+        operationId: list_invoices
+        parameters:
+          - { name: customer, in: query, value: "pay-wo-{$inputs.run}" }
+          - { name: status, in: query, value: [uncollectible] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/amount_due == 15000
+
   - workflowId: negotiated-rate-estimate-licensed
     summary: >-
       Before a large payment, the platform asks what fee it would add at the merchant's negotiated
