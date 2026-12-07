@@ -1,0 +1,45 @@
+#:schema https://raw.githubusercontent.com/meteroid-oss/perseid/main/perseid.schema.json
+# The client API (browser-facing): @meteroid/browser, read with a customer token or a publishable
+# key, never a secret key. Its spec is pushed by meteroid-oss/enterprise's perseid-push.yml.
+spec = "openapi.json"
+source = { repo = "meteroid-oss/enterprise", id = 946937777, target_id = 1407638656 }
+name = "Meteroid Client"
+base_url = "https://api.meteroid.com"
+sdks = ["typescript"]
+auto_merge = false
+# The client API keeps no answer for a customer token.
+idempotency_keys = false
+
+[metadata]
+description = "Meteroid client API, for browsers"
+license = "Apache-2.0"
+homepage = "https://meteroid.com"
+authors = ["Meteroid <hey@meteroid.com>"]
+
+[typescript]
+package = "@meteroid/browser"
+repo = "meteroid-oss/meteroid-js"
+path = "packages/browser"
+runtime = "browser"
+
+[headers]
+Meteroid-Version = "{info.version}"
+
+[resources]
+list_payment_methods = "payment_methods"
+list_wallets = "wallets"
+
+[methods]
+get_entitlements = "snapshot"
+check_entitlement = "check"
+check_entitlement_by_query = "check_by_query"
+download_invoice_pdf = "pdf"
+create_invoice_payment_link = "create_payment_link"
+start_cancellation_flow = "start"
+submit_cancellation_reason = "submit_reason"
+accept_retention_offer = "accept_offer"
+confirm_cancellation = "confirm"
+
+# `Customer` would make the `customer` resource `customerApi`.
+[models]
+Customer = "ClientCustomer"

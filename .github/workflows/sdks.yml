@@ -4,7 +4,7 @@ name: SDKs
 on:
   push:
     branches: ["main"]
-    paths: ["openapi.json","perseid.toml","scenarios/**",".github/workflows/sdks.yml"]
+    paths: ["openapi.json","perseid.toml","scenarios/**","client/**",".github/workflows/sdks.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,3 +25,17 @@ jobs:
           app-id: ${{ vars.SDK_APP_ID }}
           app-private-key: ${{ secrets.SDK_APP_PRIVATE_KEY }}
           auto-merge: true
+
+  # The client API's SDK, @meteroid/browser in meteroid-oss/meteroid-js, from client/perseid.toml.
+  client:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - if: hashFiles('client/openapi.json') != ''
+        uses: meteroid-oss/perseid@v0.15
+        with:
+          working-directory: client
+          token: ${{ secrets.SDK_GITHUB_TOKEN }}
+          app-id: ${{ vars.SDK_APP_ID }}
+          app-private-key: ${{ secrets.SDK_APP_PRIVATE_KEY }}
+          auto-merge: false
