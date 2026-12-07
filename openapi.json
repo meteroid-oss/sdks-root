@@ -5732,8 +5732,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict",
-            "description": "Another edit of the row went first"
+            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -5830,8 +5829,7 @@
             "description": "Not found, or revoked"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict",
-            "description": "Another edit of the row went first"
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent"
@@ -18838,7 +18836,8 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "$ref": "#/components/responses/Conflict",
+            "description": "The plan has no draft (`no_draft`)"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
@@ -19163,7 +19162,8 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "$ref": "#/components/responses/Conflict",
+            "description": "The plan has no draft (`no_draft`)"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
@@ -19236,7 +19236,467 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "The plan has no draft (`no_draft`)"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      }
+    },
+    "/api/v2/plans/{id_or_code}/entitlements": {
+      "get": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "List a plan's entitlements for all versions",
+        "description": "The open rows of the plan itself, which apply to every version, newest first unless\n`order=asc`. A version's own rows read in the version (`GET /plans/{id_or_code}`).",
+        "operationId": "list_plan_entitlements",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "feature",
+            "in": "query",
+            "description": "Only the rows of this feature (code or id).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          },
+          {
+            "$ref": "#/components/parameters/order"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the plan's rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEntitlementList"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound",
+            "description": "The plan or the feature is not found"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "The cursor or limit is refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss",
+        "x-pagination": {
+          "cursor": "after",
+          "next_cursor": "next_cursor",
+          "has_more": "has_more",
+          "items": "data",
+          "limit": "limit"
+        }
+      },
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Create a plan's entitlement for all versions",
+        "description": "A row of the plan itself: it applies at once to every version, published ones included, and\nto the subscriptions on them, without a new version. A version's own row of the feature wins\nover it.",
+        "operationId": "create_plan_entitlement",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlanEntitlement"
+              },
+              "example": {
+                "feature": "production_tenants",
+                "value": {
+                  "type": "limit",
+                  "limit": "1"
+                },
+                "reason": "Every subscriber of the plan, whatever its version"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entitlement"
+                },
+                "example": {
+                  "id": "ent_3hJ5kL7mN9bV2cX4zA6sD8",
+                  "feature": "production_tenants",
+                  "value": {
+                    "type": "limit",
+                    "limit": "1"
+                  },
+                  "effect": "set",
+                  "level": "customer",
+                  "reason": "Every subscriber of the plan, whatever its version",
+                  "owner": {
+                    "type": "plan",
+                    "id": "plan_5tY7uI9oP2aS4dF6gH8jK1"
+                  },
+                  "created_by": {
+                    "type": "api_key",
+                    "id": "tkn_2aS4dF6gH8jK1lZ3xC5vB7"
+                  },
+                  "created_at": "2026-12-07T10:15:00.000Z",
+                  "updated_at": "2026-12-07T10:15:00.000Z"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundWithKey",
+            "description": "The plan is not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictWithKey",
+            "description": "`already_exists`: an open row of the plan has the same feature, level and condition. Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentWithKey"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss",
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/plans/{id_or_code}/entitlements/{id}": {
+      "get": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Get a plan's entitlement for all versions",
+        "description": "One of the plan's open rows, by id; a revoked one is `404`, its history kept\n(`GET /entitlements/{id}/history`).",
+        "operationId": "get_plan_entitlement",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entitlement id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The row",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entitlement"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound",
+            "description": "Not found, or revoked"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      },
+      "delete": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Revoke a plan's entitlement for all versions",
+        "description": "The row stops applying now, on every version; its history is kept\n(`GET /entitlements/{id}/history`). Revoking it again answers `204` too.",
+        "operationId": "delete_plan_entitlement",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entitlement id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent",
+            "description": "Revoked"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      },
+      "patch": {
+        "tags": [
+          "Plans"
+        ],
+        "summary": "Update a plan's entitlement for all versions",
+        "description": "A merge patch: the row is revoked and its successor written under the same id, its history\nkept. A concurrent edit of the same row is `409`: read it again.",
+        "operationId": "update_plan_entitlement",
+        "parameters": [
+          {
+            "name": "id_or_code",
+            "in": "path",
+            "description": "Plan id or code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entitlement id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlanEntitlement"
+              },
+              "example": {
+                "value": {
+                  "type": "limit",
+                  "limit": "2"
+                },
+                "reason": "Two Production tenants"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The successor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entitlement"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound",
+            "description": "Not found, or revoked"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -24059,7 +24519,7 @@
           "Rollouts"
         ],
         "summary": "Cancel a rollout",
-        "description": "Plan feature.\n\nA draft is dropped. A scheduled rollout withdraws every change not live yet, its subscriptions\nstaying on their current prices; a customer already told is told it will not happen. Changes\nalready live stay.",
+        "description": "Plan feature.\n\nA draft is dropped. A scheduled rollout withdraws every change not live yet, its subscriptions\nstaying on their current prices; a customer already told is told it will not happen. Changes\nalready live stay. A source plan the rollout archived is unarchived.",
         "operationId": "cancel_rollout",
         "parameters": [
           {
@@ -29328,7 +29788,7 @@
           "Subscriptions"
         ],
         "summary": "Change the plan",
-        "description": "Moves the subscription to another plan, option or version. Seat counts and levels on the new\nplan default to those held. An `Idempotency-Key` is required. Which `when` each direction takes:\n\n- `upgrade` or `lateral`: `immediate` (prorated) or `period_end`.\n- `downgrade` (any fixed fee, credit pack or billing period lower or dropped): `period_end`\n  only; `immediate` answers 422 `when_refused`.\n- Under a minimum commitment, any direction: `period_end` only.\n- On a given date: a phase from that date (`POST …/phases`, Enterprise), not a `when`.\n\nThe preview answers the `direction` before the change is sent.\n\nWith `checkout`, an immediate upgrade the customer can pay online is sold at a checkout: the\nanswer is `checkout_required` with the checkout's `url`, and the change is made once paid.",
+        "description": "Moves the subscription to another plan, option or version. Seat counts and levels on the new\nplan default to those held. An `Idempotency-Key` is required. Which `when` each direction takes:\n\n- `upgrade` or `lateral`: `immediate` (prorated) or `period_end`.\n- `downgrade` (any fixed fee, credit pack or billing period lower or dropped, or a plan billing\n  nothing): `period_end` only; `immediate` answers 422 `when_refused`. From a plan billing\n  nothing to one that bills is always an `upgrade`.\n- Under a minimum commitment, any direction: `period_end` only.\n- On a given date: a phase from that date (`POST …/phases`, Enterprise), not a `when`.\n\nThe preview answers the `direction` before the change is sent.\n\nWith `checkout`, an immediate upgrade the customer can pay online is sold at a checkout: the\nanswer is `checkout_required` with the checkout's `url`, and the change is made once paid.",
         "operationId": "change_plan",
         "parameters": [
           {
@@ -32096,10 +32556,10 @@
     "/api/v2/test_cards": {
       "post": {
         "tags": [
-          "Test clock"
+          "Testing"
         ],
-        "summary": "Saves a test card for a customer",
-        "description": "Plan feature.\n\nA card on the test gateway, as the portal saves one, so a test without a browser can pay\nwith it or turn on an automatic top-up. Only on an instance running a test clock, for a\ncustomer whose invoicing entity takes cards on the test gateway.",
+        "summary": "Create a test card",
+        "description": "Test instances only.\n\nA card on the test gateway, as the portal saves one, so a test without a browser can pay\nwith it or turn on an automatic top-up. Only on an instance running a test clock, for a\ncustomer whose invoicing entity takes cards on the test gateway.",
         "operationId": "create_test_card",
         "requestBody": {
           "content": {
@@ -32175,7 +32635,7 @@
         ],
         "x-badges": [
           {
-            "name": "Plan feature"
+            "name": "Test instances only"
           }
         ],
         "x-internal": true,
@@ -32191,9 +32651,10 @@
     "/api/v2/test_clock": {
       "get": {
         "tags": [
-          "Test clock"
+          "Testing"
         ],
-        "description": "Plan feature.",
+        "summary": "Get the test clock",
+        "description": "Test instances only.\n\nBilling's present on this instance, and the advance in progress, if any.",
         "operationId": "get_test_clock",
         "responses": {
           "200": {
@@ -32241,7 +32702,7 @@
         ],
         "x-badges": [
           {
-            "name": "Plan feature"
+            "name": "Test instances only"
           }
         ],
         "x-internal": true,
@@ -32251,10 +32712,10 @@
     "/api/v2/test_clock/advance": {
       "post": {
         "tags": [
-          "Test clock"
+          "Testing"
         ],
-        "summary": "Advances the clock to `to` a day at a time, each day's billing settled before the next.",
-        "description": "Plan feature.",
+        "summary": "Advance the test clock",
+        "description": "Test instances only.\n\nMoves billing's present forward to `to` a day at a time, each day's billing settled before\nthe next. Forward only, at most two years per advance.",
         "operationId": "advance_test_clock",
         "requestBody": {
           "content": {
@@ -32348,7 +32809,7 @@
         ],
         "x-badges": [
           {
-            "name": "Plan feature"
+            "name": "Test instances only"
           }
         ],
         "x-internal": true,
@@ -35826,6 +36287,11 @@
             "type": "string",
             "description": "The charge's name; empty for the base price."
           },
+          "percent": {
+            "type": "string",
+            "format": "decimal",
+            "description": "A share of the amount the usage sums, a decimal string: `\"0.7\"` for 0.7% of it. `price`\nis then absent."
+          },
           "price": {
             "type": "string",
             "format": "decimal",
@@ -38833,7 +39299,7 @@
                 "type": "null"
               }
             ],
-            "description": "Left out, the feature's level: per resource of its `applies_per`, else the customer."
+            "description": "Left out, the feature's level: per resource of its `applies_per`, else the customer. An\non/off feature takes none: the override applies to each resource."
           },
           "policy": {
             "oneOf": [
@@ -39561,6 +40027,88 @@
           "type": {
             "$ref": "#/components/schemas/PlanType",
             "description": "`standard` when left out."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreatePlanEntitlement": {
+        "type": "object",
+        "description": "A row of the plan, on every version: it sets the feature's value (`set`) for each\nsubscription to the plan, whichever version it is on.",
+        "required": [
+          "feature",
+          "value"
+        ],
+        "properties": {
+          "condition": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "feature": {
+            "type": "string",
+            "description": "The feature, by code or id."
+          },
+          "level": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LevelKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Left out, the feature's level: per resource of its `applies_per`, else the customer. An\non/off feature takes none."
+          },
+          "policy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A limit's own policy, in place of the feature's."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `level: resource_type`: the type, by code or id."
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "value": {
+            "$ref": "#/components/schemas/EntitlementValue"
           }
         },
         "additionalProperties": false
@@ -44285,7 +44833,7 @@
                 "type": "null"
               }
             ],
-            "description": "Left out, the feature's level: per resource of its `applies_per` type, else the customer.\nSet it for a value at another level, e.g. a cap across all sites on a feature per site."
+            "description": "Left out, the feature's level: per resource of its `applies_per` type, else the customer.\nSet it for a value at another level, e.g. a cap across all sites on a feature per site;\nan on/off feature takes none."
           },
           "owner": {
             "oneOf": [
@@ -52165,6 +52713,35 @@
           }
         },
         "additionalProperties": false
+      },
+      "PlanEntitlementList": {
+        "type": "object",
+        "description": "A page of `Entitlement` items, by cursor: pass `next_cursor` as `after` for the next.",
+        "required": [
+          "data",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entitlement"
+            },
+            "description": "The items of the page, in the list's order."
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "Whether another page follows: `next_cursor` is set when it does."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass it as `after` for the next page; null on the last."
+          }
+        }
       },
       "PlanId": {
         "type": "string",
@@ -62779,6 +63356,68 @@
         },
         "additionalProperties": false
       },
+      "UpdatePlanEntitlement": {
+        "type": "object",
+        "description": "A merge patch of a plan's row: a field left out is unchanged, `null` clears it (except\n`value`, which cannot be cleared). The feature and the level are fixed: revoke the row and\ncreate another to change them.",
+        "properties": {
+          "condition": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "policy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntitlementValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateProduct": {
         "type": "object",
         "description": "A merge patch: a field left out is unchanged, `null` clears it.",
@@ -65344,7 +65983,7 @@
         }
       },
       "Conflict": {
-        "description": "The plan has no draft (`no_draft`)",
+        "description": "Another edit of the row went first",
         "headers": {
           "Meteroid-Version": {
             "$ref": "#/components/headers/Meteroid-Version"
@@ -66249,7 +66888,8 @@
       "description": "A customer on a plan: its seats, levels, charges and add-ons, changed now or at the period's end, each change previewed first.\n\n**Which endpoint changes what**\n\n| To change | Call |\n|---|---|\n| Its own fields | `PATCH /subscriptions/{id}` |\n| The plan, option or version, now or at the period's end | `POST …/plan-change` |\n| A managed quantity (seats) | `POST …/quantities/{quantity}` |\n| A usage level | `POST …/levels/{product}` |\n| Its charges and add-ons | `POST …/amendments` |\n| Anything from a given date, several changes at once (Enterprise) | `POST …/phases` |\n| An offer or a coupon (Enterprise) | `POST …/offers`, `POST …/coupons` |\n| End a grant or a coupon early | `POST …/grants/{id}/end`, `POST …/coupons/{coupon}/end` |\n| Its trial | `POST …/trial/extend`, `…/trial/end` |\n| Start one created `activation: manual` | `POST …/activate` |\n| End it | `POST …/cancel`; to ask why and offer to stay first (Enterprise), `POST …/cancellation-flow` |\n| Withdraw a change waiting for its date | `DELETE …/schedule/{id}` (a cancellation: `POST …/cancel/revoke`, the same) |\n\nA change with a `…/preview` twin can be priced there first, nothing written."
     },
     {
-      "name": "Test clock"
+      "name": "Testing",
+      "description": "End-to-end tests against a disposable instance: billing's clock moved forward, and test cards saved without a browser. Served only with `TEST_CLOCK_ENABLED` and an ephemeral license from Meteroid; the SDKs leave these operations out."
     },
     {
       "name": "Usage",
@@ -68421,7 +69061,7 @@
       "tags": [
         "Credentials",
         "Feature requests",
-        "Test clock"
+        "Testing"
       ]
     }
   ]
