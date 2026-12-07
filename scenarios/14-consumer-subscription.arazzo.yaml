@@ -495,7 +495,10 @@ workflows:
 
   # An immediate upgrade the customer pays online is sold at a checkout: nothing changes until paid.
   - workflowId: upgrade-checkout-required
-    summary: An upgrade asked with `checkout` answers `checkout_required`; the plan stays until the checkout is paid.
+    summary: >-
+      An upgrade asked with `checkout` answers `checkout_required`; the plan stays until the
+      checkout is paid on the test gateway, then the subscription is on the new plan, the period
+      billed again on it and paid by card.
     inputs: { $ref: "#/components/inputs/run" }
     x-security:
       - schemeName: bearer_auth
@@ -560,6 +563,8 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/status == "active"
+        outputs:
+          id: $response.body#/id
       - stepId: upgrade
         operationId: change_plan
         parameters:
@@ -587,13 +592,6 @@ workflows:
           - condition: $response.body#/status == "created"
           - condition: $response.body#/plan/id == $steps.family.outputs.id
           - condition: $response.body#/url == $steps.upgrade.outputs.url
-      # The test gateway completes sign-up checkouts only: a plan change's is paid on its page.
-      - stepId: not-completed-through-the-api
-        operationId: complete_checkout_session
-        parameters: [{ name: id, in: path, value: $steps.upgrade.outputs.checkout }]
-        successCriteria:
-          - condition: $statusCode == 409
-          - condition: $response.body#/code == "conflict"
       - stepId: plan-unchanged
         operationId: get_subscription
         parameters: [{ name: id_or_external_id, in: path, value: "cs-ines-{$inputs.run}" }]
@@ -601,6 +599,67 @@ workflows:
           - condition: $statusCode == 200
           - condition: $response.body#/plan/id == $steps.individual.outputs.id
           - condition: $response.body#/mrr/amount == 1199
+      # Paid on the test gateway as on its hosted page: the plan is changed once paid.
+      - stepId: paid
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.upgrade.outputs.checkout }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "completed"
+      - stepId: paid-once
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.upgrade.outputs.checkout }]
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
+      - stepId: on-family
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-ines-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/plan/id == $steps.family.outputs.id
+          - condition: $response.body#/mrr/amount == 1999
+        onFailure:
+          - { name: wait-for-the-change, type: retry, retryAfter: 2, retryLimit: 15 }
+      # The first period's 11.99, never paid, is cancelled by a credit note (`origin: plan_change`);
+      # the period is billed again on Family, 19.99, paid by the checkout's card.
+      - stepId: upgrade-invoice-paid
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 1199
+          - condition: $response.body#/data/0/amount_due == 0
+          - condition: $response.body#/data/1/type == "adjustment"
+          - condition: $response.body#/data/1/total == 1999
+          - condition: $response.body#/data/1/status == "finalized"
+          - condition: $response.body#/data/1/payment_status == "paid"
+          - condition: $response.body#/data/1/amount_paid == 1999
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          first: $response.body#/data/0/id
+          invoice: $response.body#/data/1/id
+      - stepId: individual-period-cancelled
+        operationId: list_credit_notes
+        parameters: [{ name: invoice, in: query, value: $steps.upgrade-invoice-paid.outputs.first }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/origin == "plan_change"
+          - condition: $response.body#/data/0/debt_cancelled == 1199
+      - stepId: upgrade-invoice
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.upgrade-invoice-paid.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payments/length == 1
+          - condition: $response.body#/payments/0/status == "settled"
+          - condition: $response.body#/payments/0/amount == 1999
 
   - workflowId: switch-to-annual
     summary: A monthly subscriber switches to annual on the first day of a period.
