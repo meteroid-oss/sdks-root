@@ -21,6 +21,8 @@ package = "@meteroid/browser"
 repo = "meteroid-oss/meteroid-js"
 path = "packages/browser"
 runtime = "browser"
+# The handwritten core beside the generated client: token lifecycle, entitlement store, embeds.
+exports = ["meteroid", "embed"]
 
 [headers]
 Meteroid-Version = "{info.version}"
