@@ -89,12 +89,18 @@ sandbox tenant) for `run.sh` yourself.
 | `08-data-warehouse` | data warehouse (Snowflake, Databricks) | compute credits on demand, capacity drawdown and overage, contract price, upgrade to capacity |
 | `09-cloud-hosting` | frontend cloud (Vercel, Netlify) | included usage and overage, graduated builds, levels, members, cancellation |
 | `10-observability` | observability (Datadog) | per host, log volume tiers, annual commit vs on demand, APM add-on, back-billing, event corrections |
-| `11-payments-platform` | payments (Stripe, Adyen) | percentage + fixed fee, negotiated rates, volume tiers, disputes, manual invoices, voids |
-| `12-communications-api` | communications API (Twilio) | rates by country, volume discount, prepaid balance, usage corrections, webhooks |
+| `11-payments-platform` | payments (Stripe, Adyen) | percentage + fixed fee, negotiated rates, volume tiers, disputes, manual invoices, voids, card payment refunded, write-off |
+| `12-communications-api` | communications API (Twilio) | rates by country, volume discount, prepaid balance, usage corrections, webhooks, business events delivered and signed |
 | `13-email-marketing` | email marketing (Mailchimp, Brevo) | contact levels, overage, send limits, send packs, pay as you go |
-| `14-consumer-subscription` | consumer (Netflix, Spotify) | plans, checkout, annual switch, downgrade, coupon, cancellation, refund |
+| `14-consumer-subscription` | consumer (Netflix, Spotify) | plans, checkout (abandoned, paid), upgrade sold at a checkout, annual switch, downgrade, coupon, cancellation, refund |
 | `15-dev-platform` | developer platform (GitHub, CircleCI) | free limits with grace, upgrade, plans per workspace, overrides |
-| `16-test-clock` | any (test instance only) | usage invoiced at period end, renewal, trial converting, cancellation taking effect, credit lapsing |
+| `16-test-clock` | any (test instance only) | usage invoiced at period end, renewal, trial converting, cancellation taking effect, credit lapsing, cards and top-ups, ramps and terms, renewals charged to a card, decline recovered, retries exhausted, price rollout, coupon ending, seats renewing, final invoice |
+| `17-contracts` | sales-led contracts | ramps, timeline edits, quotes, lock-in, termination fee, opt-out notice, plan templates |
+| `18-self-serve` | any | cancel flow configuration, sign-up plan |
+| `19-tax` | SaaS selling in Europe | VAT at the customer's rate, reverse charge, exempt customer |
+
+Webhook deliveries go to `receiver` (`stack/receiver/receiver.py`), which answers 2xx only to a
+valid Standard Webhooks signature for the secret in its URL (`http://receiver:8080/hook?secret=…`).
 
 Workflows ending in `-licensed` need an Enterprise license: without one they fail with 403 `feature_not_available`.
 
