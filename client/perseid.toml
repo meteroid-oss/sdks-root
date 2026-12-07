@@ -48,6 +48,7 @@ confirm_cancellation = "confirm"
 preview_plan_change = "preview"
 change_plan = "confirm"
 get_subscription_usage = "retrieve"
+get_default_pricing_page = "retrieve_default"
 
 # `Customer` would make the `customer` resource `customerApi`.
 [models]

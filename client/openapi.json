@@ -426,7 +426,8 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2"
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "The token does not claim the resource or the attributes"
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableContent",
@@ -622,7 +623,8 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2"
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "The token does not claim the resource or the attributes"
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
@@ -1195,19 +1197,109 @@
         }
       }
     },
+    "/api/client/v2/pricing-page": {
+      "get": {
+        "tags": [
+          "Pricing pages"
+        ],
+        "summary": "Get the default pricing page",
+        "description": "The pricing page of the customer's family, the one its current subscription's plan is in,\nwith a customer token; else, and with a publishable key, of the tenant's default family (its\nfirst live one, `default` unless renamed). As `GET /api/client/v2/pricing-pages/{family}`\notherwise.",
+        "operationId": "get_default_pricing_page",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "description": "A currency the ladder is sold in; the default when left out or not sold in.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "option",
+            "in": "query",
+            "description": "An option alias of the page's switch; the first when left out or not on it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pricing page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientPricingPage"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound",
+            "description": "The tenant has no live product family"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidParameter"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests2"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "publishable_key": []
+          },
+          {
+            "customer_token": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      }
+    },
     "/api/client/v2/pricing-pages/{family}": {
       "get": {
         "tags": [
           "Pricing pages"
         ],
         "summary": "Get a pricing page",
-        "description": "A product family's pricing page: its self-serve ladder priced in one currency and one\noption, card by card, a sales-led plan's hidden price left out. With a publishable key, the\nsame for every visitor and cacheable (`Cache-Control: public`, a weak `ETag`). With a customer\ntoken, `customer` adds where each card stands for the customer: its current plan, upgrades\nand downgrades.",
+        "description": "A product family's pricing page: its self-serve ladder priced in one currency and one\noption, card by card, a sales-led plan's hidden price left out. With a publishable key, the\nsame for every visitor and cacheable (`Cache-Control: public`, a weak `ETag`). With a customer\ntoken, `customer` adds where each card stands for the customer: its current plan, upgrades\nand downgrades. `GET /api/client/v2/pricing-page` reads it without naming a family.",
         "operationId": "get_pricing_page",
         "parameters": [
           {
             "name": "family",
             "in": "path",
-            "description": "Product family code (or id)",
+            "description": "Product family code or id, e.g. `default`: the family every tenant starts with",
             "required": true,
             "schema": {
               "type": "string"
@@ -1264,8 +1356,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden2",
-            "description": "The publishable key is not accepted from the request's origin"
+            "$ref": "#/components/responses/Forbidden2"
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
@@ -8122,7 +8213,7 @@
         }
       },
       "Forbidden2": {
-        "description": "The token does not claim the resource or the attributes",
+        "description": "The publishable key is not accepted from the request's origin",
         "headers": {
           "Meteroid-Version": {
             "$ref": "#/components/headers/Meteroid-Version"
