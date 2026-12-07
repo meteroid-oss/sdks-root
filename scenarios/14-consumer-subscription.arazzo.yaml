@@ -337,6 +337,271 @@ workflows:
           - condition: $statusCode == 200
           - condition: $response.body#/data/length == 2
 
+  # The checkout paid without a browser: `complete_checkout_session` pays it as the hosted page
+  # would, with a new test card that succeeds (the instance's test gateway).
+  - workflowId: checkout-completed
+    summary: >-
+      A sign-up paid on its checkout starts the subscription and pays its first invoice by card;
+      a checkout from the pricing page creates the subscription once paid.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-pay-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-pay-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              charges:
+                - product: "cs-pay-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-pay-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-nina-{$inputs.run}", name: Nina Park, email: nina.park@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-nina-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-nina-{$inputs.run}"
+            plan: "cs-pay-individual-{$inputs.run}"
+            external_id: "cs-nina-{$inputs.run}"
+            activation: on_checkout
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "pending_activation"
+          - condition: $response.body#/invoicing/charge_automatically == true
+        outputs:
+          id: $response.body#/id
+          session: $response.body#/checkout_session/id
+      - stepId: pay
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.subscribe.outputs.session }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "completed"
+          - condition: $response.body#/subscription/id == $steps.subscribe.outputs.id
+      - stepId: paid-once
+        description: A checkout is paid once.
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.subscribe.outputs.session }]
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
+      - stepId: active
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-nina-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/mrr/amount == 1199
+      - stepId: card-saved
+        operationId: list_payment_methods
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-nina-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "card"
+          - condition: $response.body#/data/0/default == true
+      # The first period, 11.99, paid by the card the checkout saved.
+      - stepId: first-invoice-paid
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/status == "finalized"
+          - condition: $response.body#/data/0/total == 1199
+          - condition: $response.body#/data/0/payment_status == "paid"
+          - condition: $response.body#/data/0/amount_paid == 1199
+          - condition: $response.body#/data/0/amount_due == 0
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          invoice: $response.body#/data/0/id
+      - stepId: card-payment
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.first-invoice-paid.outputs.invoice }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/payments/length == 1
+          - condition: $response.body#/payments/0/type == "payment"
+          - condition: $response.body#/payments/0/status == "settled"
+          - condition: $response.body#/payments/0/amount == 1199
+
+      # From the pricing page: no subscription until the checkout is paid.
+      - stepId: second-customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-omar-{$inputs.run}", name: Omar Haddad, email: omar.haddad@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: pricing-page-checkout
+        operationId: create_checkout_session
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-omar-checkout-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-omar-{$inputs.run}"
+            plan: "cs-pay-individual-{$inputs.run}"
+            success_url: https://stream.example/welcome
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "self_serve"
+          - condition: $response.body#/status == "created"
+        outputs:
+          id: $response.body#/id
+      - stepId: pricing-page-paid
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.pricing-page-checkout.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "completed"
+        outputs:
+          subscription: $response.body#/subscription/id
+      - stepId: created-on-payment
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: $steps.pricing-page-paid.outputs.subscription }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/customer/id == $steps.second-customer.outputs.id
+      - stepId: pricing-page-invoice-paid
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.pricing-page-paid.outputs.subscription }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 1199
+          - condition: $response.body#/data/0/payment_status == "paid"
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  # An immediate upgrade the customer pays online is sold at a checkout: nothing changes until paid.
+  - workflowId: upgrade-checkout-required
+    summary: An upgrade asked with `checkout` answers `checkout_required`; the plan stays until the checkout is paid.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "cs-up-stream-{$inputs.run}", name: Streaming } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: individual
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-up-individual-{$inputs.run}"
+            name: Individual
+            draft:
+              currency: USD
+              charges:
+                - product: "cs-up-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "11.99" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: publish-individual
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-up-individual-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: family
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "cs-up-family-{$inputs.run}"
+            name: Family
+            draft:
+              currency: USD
+              charges:
+                - product: "cs-up-stream-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "19.99" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: publish-family
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "cs-up-family-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "cs-ines-{$inputs.run}", name: Ines Silva, email: ines.silva@example.com, currency: USD }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "cs-ines-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "cs-ines-{$inputs.run}"
+            plan: "cs-up-individual-{$inputs.run}"
+            external_id: "cs-ines-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+      - stepId: upgrade
+        operationId: change_plan
+        parameters:
+          - { name: id_or_external_id, in: path, value: "cs-ines-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "cs-ines-upgrade-{$inputs.run}" }
+        requestBody:
+          payload:
+            plan: "cs-up-family-{$inputs.run}"
+            when: { type: immediate }
+            checkout: { success_url: https://stream.example/family, cancel_url: https://stream.example/account }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "checkout_required"
+          - condition: $response.body#/invoices/length == 0
+          - condition: $response.body#/subscription/plan/id == $steps.individual.outputs.id
+        outputs:
+          checkout: $response.body#/checkout/id
+          url: $response.body#/checkout/url
+      - stepId: checkout
+        operationId: get_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.upgrade.outputs.checkout }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/type == "plan_change"
+          - condition: $response.body#/status == "created"
+          - condition: $response.body#/plan/id == $steps.family.outputs.id
+          - condition: $response.body#/url == $steps.upgrade.outputs.url
+      # The test gateway completes sign-up checkouts only: a plan change's is paid on its page.
+      - stepId: not-completed-through-the-api
+        operationId: complete_checkout_session
+        parameters: [{ name: id, in: path, value: $steps.upgrade.outputs.checkout }]
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
+      - stepId: plan-unchanged
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "cs-ines-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/plan/id == $steps.individual.outputs.id
+          - condition: $response.body#/mrr/amount == 1199
+
   - workflowId: switch-to-annual
     summary: A monthly subscriber switches to annual on the first day of a period.
     inputs: { $ref: "#/components/inputs/run" }
