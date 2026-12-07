@@ -4,7 +4,7 @@ name: SDKs
 on:
   push:
     branches: ["main"]
-    paths: ["openapi.json","perseid.toml",".github/workflows/sdks.yml"]
+    paths: ["openapi.json","perseid.toml","scenarios/**",".github/workflows/sdks.yml"]
   workflow_dispatch:
 
 permissions:

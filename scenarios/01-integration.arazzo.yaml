@@ -1,0 +1,204 @@
+arazzo: 1.0.1
+info:
+  title: Integration basics
+  version: 0.1.0
+  description: >
+    What every integration does before it bills anything: authenticate, write and read a customer
+    by its own id, retry safely, page through a list, and branch on the problem codes.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password, description: A secret key of the tenant. }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  - workflowId: credentials
+    summary: The key authenticates, and an unknown key is refused.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: me
+        operationId: get_me
+        successCriteria:
+          - condition: $statusCode == 200
+
+  - workflowId: customer-lifecycle
+    summary: Create a customer under the integrator's own id, read it back by that id, update and archive it.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: create
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "acme-{$inputs.run}"
+            name: Acme Inc
+            email: billing@acme.example
+            currency: USD
+            billing_address: { line1: 1 Market St, city: San Francisco, postal_code: "94105", country: US }
+            invoicing: { emails: [finance@acme.example] }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/currency == "USD"
+        outputs:
+          id: $response.body#/id
+      - stepId: get-by-external-id
+        operationId: get_customer
+        parameters:
+          - { name: id_or_external_id, in: path, value: "acme-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/id == $steps.create.outputs.id
+          - condition: $response.body#/name == "Acme Inc"
+      - stepId: update
+        description: A merge patch sets the phone and leaves every other field as it is.
+        operationId: update_customer
+        parameters:
+          - { name: id_or_external_id, in: path, value: $steps.create.outputs.id }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { phone: "+1 415 555 0100" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/phone == "+1 415 555 0100"
+          - condition: $response.body#/email == "billing@acme.example"
+      - stepId: archive
+        operationId: archive_customer
+        parameters:
+          - { name: id_or_external_id, in: path, value: $steps.create.outputs.id }
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: archived-is-hidden
+        description: Lists leave the archived out unless asked.
+        operationId: list_customers
+        parameters:
+          - { name: search, in: query, value: "acme-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 0
+
+  - workflowId: idempotent-retry
+    summary: A retry with the same Idempotency-Key replays the first answer; the same key on another body is refused.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: first
+        operationId: create_customer
+        parameters:
+          - { name: Idempotency-Key, in: header, value: "idem-{$inputs.run}" }
+        requestBody:
+          payload: { external_id: "idem-{$inputs.run}", name: Idem Co, currency: USD }
+        successCriteria:
+          - condition: $statusCode == 201
+        outputs:
+          id: $response.body#/id
+      - stepId: retry
+        operationId: create_customer
+        parameters:
+          - { name: Idempotency-Key, in: header, value: "idem-{$inputs.run}" }
+        requestBody:
+          payload: { external_id: "idem-{$inputs.run}", name: Idem Co, currency: USD }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/id == $steps.first.outputs.id
+          - condition: $response.header.Idempotent-Replayed == "true"
+      - stepId: reused-key
+        operationId: create_customer
+        parameters:
+          - { name: Idempotency-Key, in: header, value: "idem-{$inputs.run}" }
+        requestBody:
+          payload: { external_id: "idem-other-{$inputs.run}", name: Other Co, currency: USD }
+        successCriteria:
+          - condition: $statusCode == 422
+          - condition: $response.body#/code == "idempotency_key_reused"
+
+  - workflowId: problems
+    summary: Errors are problems with a stable code to branch on.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: not-found
+        operationId: get_customer
+        parameters:
+          - { name: id_or_external_id, in: path, value: "nobody-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 404
+          - condition: $response.body#/code == "not_found"
+      - stepId: taken
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "taken-{$inputs.run}", name: Taken Co, currency: USD }
+        successCriteria:
+          - condition: $statusCode == 201
+      - stepId: taken-again
+        operationId: create_customer
+        requestBody:
+          payload: { external_id: "taken-{$inputs.run}", name: Taken Co, currency: USD }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "code_taken"
+      - stepId: invalid
+        description: A currency is three capital letters.
+        operationId: create_customer
+        requestBody:
+          payload: { name: Bad Currency Co, currency: dollars }
+        successCriteria:
+          - condition: $statusCode == 422
+          - condition: $response.body#/code == "validation_failed"
+
+  - workflowId: pagination
+    summary: A list longer than its limit pages by cursor until has_more is false.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: one
+        operationId: create_customer
+        requestBody: { payload: { external_id: "page-1-{$inputs.run}", name: "Page {$inputs.run} one", currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: two
+        operationId: create_customer
+        requestBody: { payload: { external_id: "page-2-{$inputs.run}", name: "Page {$inputs.run} two", currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: three
+        operationId: create_customer
+        requestBody: { payload: { external_id: "page-3-{$inputs.run}", name: "Page {$inputs.run} three", currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: first-page
+        operationId: list_customers
+        parameters:
+          - { name: search, in: query, value: "Page {$inputs.run}" }
+          - { name: limit, in: query, value: 2 }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/has_more == true
+        outputs:
+          next: $response.body#/next_cursor
+      - stepId: second-page
+        operationId: list_customers
+        parameters:
+          - { name: search, in: query, value: "Page {$inputs.run}" }
+          - { name: limit, in: query, value: 2 }
+          - { name: after, in: query, value: $steps.first-page.outputs.next }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/has_more == false

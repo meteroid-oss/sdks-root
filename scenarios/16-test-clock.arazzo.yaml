@@ -1,0 +1,882 @@
+arazzo: 1.0.1
+info:
+  title: Time passing
+  version: 0.1.0
+  description: >
+    What happens without any call: usage billed when its period ends, renewals, trials converting,
+    cancellations taking effect, credit lapsing. The test clock moves billing's present forward
+    (the spec's x-internal `test_clock` operations, which the SDKs leave out: their steps run as
+    plain HTTP calls), so these run on a test instance only. The clock is the instance's
+    and only moves forward: each workflow advances it to a date of its own subscription, never to
+    a fixed one, at 23:00 that day: a subscription renews at the time of day it was created, which
+    is any time of billing's day. A test instance also saves test cards (x-internal
+    `test_cards`), which the card workflows charge without moving the clock. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  - workflowId: clock-usage-billed-at-period-end
+    summary: Usage sent during a period is invoiced in arrears once the period ends.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-api-{$inputs.run}", name: API calls } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "tc-calls-{$inputs.run}"
+            name: API calls
+            event_code: "tc_call_{$inputs.run}"
+            aggregation: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-metered-{$inputs.run}"
+            name: Metered
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-api-{$inputs.run}"
+                  quantity: { type: metered, metric: "tc-calls-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "0.5" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-metered-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-usage-{$inputs.run}", name: Metered Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-usage-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-usage-{$inputs.run}"
+            plan: "tc-metered-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+        outputs:
+          id: $response.body#/id
+          period_end: $response.body#/current_period/end
+      # Four calls, no timestamp: dated now.
+      - stepId: events
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "tc-e1-{$inputs.run}", code: "tc_call_{$inputs.run}", customer: "tc-usage-{$inputs.run}" }
+              - { event_id: "tc-e2-{$inputs.run}", code: "tc_call_{$inputs.run}", customer: "tc-usage-{$inputs.run}" }
+              - { event_id: "tc-e3-{$inputs.run}", code: "tc_call_{$inputs.run}", customer: "tc-usage-{$inputs.run}" }
+              - { event_id: "tc-e4-{$inputs.run}", code: "tc_call_{$inputs.run}", customer: "tc-usage-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: metered
+        operationId: get_subscription_usage
+        parameters: [{ name: id_or_external_id, in: path, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "4"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: nothing-billed-yet
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: status, in: query, value: [finalized] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 0
+      # The period's invoice, in arrears: a draft from the period's end, finalized on `finalized_on`
+      # (the grace for late events). 4 calls × 0.50 = 2.00.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 200
+          - condition: $response.body#/period_end == $steps.subscribe.outputs.period_end
+        outputs:
+          finalized_on: $response.body#/finalized_on
+      - stepId: period-ends
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.upcoming.outputs.finalized_on}T23:00:00Z", wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
+      - stepId: period-ends-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: usage-invoiced
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: status, in: query, value: [finalized] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 200
+          - condition: $response.body#/data/0/period_end == $steps.subscribe.outputs.period_end
+        onFailure:
+          - { name: wait-for-finalization, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  - workflowId: clock-monthly-renewal
+    summary: A monthly subscription renews on its own, one invoice per period.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-renew-{$inputs.run}", name: Workspace } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-renew-{$inputs.run}"
+            name: Starter
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-renew-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "25" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-renew-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-renew-{$inputs.run}", name: Renewing Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-renew-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-renew-{$inputs.run}"
+            plan: "tc-renew-{$inputs.run}"
+            external_id: "tc-renew-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+        outputs:
+          id: $response.body#/id
+          period_end: $response.body#/current_period/end
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 2500
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+      # The renewal is a draft from the next period's start, finalized on `finalized_on`.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-renew-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 2500
+          - condition: $response.body#/lines/0/start_date == $steps.subscribe.outputs.period_end
+        outputs:
+          finalized_on: $response.body#/finalized_on
+      - stepId: renews
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.upcoming.outputs.finalized_on}T23:00:00Z", wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
+      - stepId: renews-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: next-period
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-renew-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/current_period/start == $steps.subscribe.outputs.period_end
+      - stepId: renewal-invoice
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/1/total == 2500
+          - condition: $response.body#/data/1/status == "finalized"
+          - condition: $response.body#/data/1/period_start == $steps.subscribe.outputs.period_end
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  - workflowId: clock-trial-converts
+    summary: A 14-day trial bills nothing, then converts on its own and bills its first period.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-trial-{$inputs.run}", name: Pro } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-trial-{$inputs.run}"
+            name: Pro
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-trial-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "40" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-trial-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: trial-offer
+        operationId: update_plan
+        parameters: [{ name: id_or_code, in: path, value: "tc-trial-{$inputs.run}" }]
+        requestBody:
+          payload: { offer: { type: own, trial: { days: 14, payment_method: optional } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/offer/trial/at_end/type == "convert"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-trial-{$inputs.run}", name: Trial Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-trial-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-trial-{$inputs.run}"
+            plan: "tc-trial-{$inputs.run}"
+            external_id: "tc-trial-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "trial_active"
+        outputs:
+          id: $response.body#/id
+          trial_end: $response.body#/trial/end_date
+      - stepId: trial-ends
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.subscribe.outputs.trial_end}T23:00:00Z", wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
+      - stepId: trial-ends-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: converted
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-trial-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/trial/status == "converted"
+          - condition: $response.body#/current_period/start == $steps.subscribe.outputs.trial_end
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 4000
+          - condition: $response.body#/data/0/period_start == $steps.subscribe.outputs.trial_end
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  - workflowId: clock-cancellation-takes-effect
+    summary: Cancelled at the period's end, the subscription ends then and bills no renewal.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-cancel-{$inputs.run}", name: Workspace } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-cancel-{$inputs.run}"
+            name: Starter
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-cancel-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "25" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-cancel-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-cancel-{$inputs.run}", name: Leaving Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-cancel-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-cancel-{$inputs.run}"
+            plan: "tc-cancel-{$inputs.run}"
+            external_id: "tc-cancel-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: cancel
+        operationId: cancel_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-cancel-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-cancel-{$inputs.run}" }
+        requestBody: { payload: { when: { type: period_end }, reason: Too expensive } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+      - stepId: scheduled
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-cancel-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+        outputs:
+          ends: $response.body#/cancellation/effective_date
+      - stepId: period-ends
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.scheduled.outputs.ends}T23:00:00Z", wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
+      - stepId: period-ends-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: cancelled
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-cancel-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "cancelled"
+      - stepId: no-renewal
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+
+  - workflowId: clock-credit-lapses
+    summary: Promotional credit left unspent lapses at its expiry; the next invoice is paid in full.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-lapse-{$inputs.run}", name: Hosting } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-lapse-{$inputs.run}"
+            name: Hosting
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-lapse-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "80" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-lapse-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-lapse-{$inputs.run}", name: Lapse Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Subscribed first: its first invoice (80) is issued before the credit exists.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-lapse-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-lapse-{$inputs.run}"
+            plan: "tc-lapse-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+          period_end: $response.body#/current_period/end
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/amount_due == 8000
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+      # 30 of credit, lapsing the night before the renewal: it never pays it.
+      - stepId: grant
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-lapse-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-lapse-grant-{$inputs.run}" }
+        requestBody:
+          payload:
+            amount: 3000
+            type: promotional
+            reason: Goodwill
+            expires_at: "{$steps.subscribe.outputs.period_end}T00:00:00Z"
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: renews
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.subscribe.outputs.period_end}T23:00:00Z", wait: false } }
+        successCriteria:
+          - condition: $statusCode == 202
+      # Answered at once: the clock advances a day at a time, each settled, until `advancing_to` clears.
+      - stepId: renews-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: renewal-paid-in-full
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/1/promotional_credits == 0
+          - condition: $response.body#/data/1/amount_due == 8000
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  # ---------------------------------------------------------------------------------------------
+  # A test card (`POST /api/v2/test_cards`, x-internal) is saved only on an instance running a test
+  # clock, so these run in this pass although they move no time.
+  - workflowId: clock-card-top-up
+    summary: A top-up is charged to the customer's saved card; a declined card refuses it with 402.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-card-{$inputs.run}", name: Card Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-card-{$inputs.run}", outcome: succeeds } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type == "card"
+          - condition: $response.body#/default == true
+      # Charged now to the default card: paid, the credit is granted.
+      - stepId: top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-card-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-card-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 3000 } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/amount == 3000
+      - stepId: funded
+        operationId: get_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-card-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 3000
+        onFailure:
+          - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: declining-customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-decline-{$inputs.run}", name: Decline Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: declining-card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-decline-{$inputs.run}", outcome: declines } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: declined-top-up
+        operationId: create_top_up
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-decline-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-decline-top-up-{$inputs.run}" }
+        requestBody: { payload: { amount: 3000 } }
+        successCriteria:
+          - condition: $statusCode == 402
+          - condition: $response.body#/code == "payment_declined"
+
+  # ---------------------------------------------------------------------------------------------
+  - workflowId: clock-auto-top-up
+    summary: Auto-reload $50 of credit, charged to the saved card, whenever the balance falls to $10.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-reload-{$inputs.run}", name: Reload Labs, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: credit
+        operationId: create_credit_grant
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "tc-reload-credit-{$inputs.run}" }
+        requestBody: { payload: { amount: 2000, type: paid, reason: Prepaid credit } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Without a payment method, automatic top-up is refused.
+      - stepId: auto-reload-without-card
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload:
+            auto_top_up: { method: fixed, threshold: 1000, amount: 5000, monthly_cap: 20000, customer_consent_attested: true }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "conflict"
+      - stepId: card
+        operationId: create_test_card
+        requestBody: { payload: { customer: "tc-reload-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/default == true
+      - stepId: auto-reload
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload:
+            low_balance_thresholds: [500, 1000]
+            auto_top_up: { method: fixed, threshold: 1000, amount: 5000, monthly_cap: 20000, customer_consent_attested: true }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/auto_top_up/method == "fixed"
+          - condition: $response.body#/auto_top_up/threshold == 1000
+          - condition: $response.body#/auto_top_up/amount == 5000
+          - condition: $response.body#/auto_top_up/monthly_cap == 20000
+          - condition: $response.body#/low_balance_thresholds/length == 2
+      - stepId: auto-reload-off
+        operationId: update_wallet
+        parameters:
+          - { name: id_or_external_id, in: path, value: "tc-reload-{$inputs.run}" }
+          - { name: wallet, in: path, value: USD }
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { auto_top_up: null }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/credit_on_account == 2000
+
+  # ---------------------------------------------------------------------------------------------
+  # Contracts (Enterprise): what a price schedule and a contract term bill as time passes.
+  - workflowId: clock-ramp-invoices
+    summary: A launch phase bills its seats at half price; the next renewal starts list price.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-ramp-seats-{$inputs.run}", name: Seats } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: seats-quantity
+        operationId: create_managed_quantity
+        requestBody:
+          payload: { code: tc_seats, name: Seats, on_increase: immediately, on_decrease: at_period_end }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-ramp-{$inputs.run}"
+            name: Team
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-ramp-seats-{$inputs.run}"
+                  preset: seats
+                  quantity: { type: managed, quantity: tc_seats }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: per_unit, unit_price: "40" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-ramp-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-ramp-{$inputs.run}", name: Ramp Clock Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-ramp-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-ramp-{$inputs.run}"
+            plan: "tc-ramp-{$inputs.run}"
+            external_id: "tc-ramp-{$inputs.run}"
+            quantities: { tc_seats: "5" }
+            invoicing: { charge_automatically: false }
+            phases:
+              - { offset_months: 0, label: Launch, charges: [{ plan_charge: "tc-ramp-seats-{$inputs.run}", price: "20" }] }
+              - { offset_months: 1, label: List }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+          renewal: $response.body#/current_period/end
+      # The first period, in the launch phase: 5 × 20.
+      - stepId: launch-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/total == 10000
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: renews
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.subscribe.outputs.renewal}T23:00:00Z", wait: false } }
+        successCriteria: [{ condition: $statusCode == 202 }]
+      - stepId: renews-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      # The renewal starts the list phase: 5 × 40.
+      - stepId: list-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 20000
+          - condition: $response.body#/data/0/period_start == $steps.subscribe.outputs.renewal
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+
+  - workflowId: clock-term-renews-with-uplift
+    summary: A one-month term renewing by a month with a 10% uplift bills its renewal 10% higher.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-uplift-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-uplift-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-uplift-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-uplift-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-uplift-{$inputs.run}", name: Uplift Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-uplift-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-uplift-{$inputs.run}"
+            plan: "tc-uplift-{$inputs.run}"
+            external_id: "tc-uplift-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            term: { term_months: 1, auto_renew: true, renewal_months: 1, uplift_percent: "10" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+          renewal: $response.body#/current_period/end
+      - stepId: renews
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.subscribe.outputs.renewal}T23:00:00Z", wait: false } }
+        successCriteria: [{ condition: $statusCode == 202 }]
+      - stepId: renews-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      # Renewed for a month, its fee raised by 10%: 110.
+      - stepId: renewal-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 11000
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: term-moved
+        operationId: get_subscription_phases
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-uplift-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/term/term_end != $steps.subscribe.outputs.renewal
+
+  - workflowId: clock-term-ends
+    summary: A one-month term that does not renew ends with it and bills no renewal.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: $sourceDescriptions.meteroid.bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "tc-term-end-{$inputs.run}", name: Platform } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "tc-term-end-{$inputs.run}"
+            name: Platform
+            draft:
+              currency: USD
+              charges:
+                - product: "tc-term-end-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "tc-term-end-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "tc-term-end-{$inputs.run}", name: Term End Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "tc-term-end-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "tc-term-end-{$inputs.run}"
+            plan: "tc-term-end-{$inputs.run}"
+            external_id: "tc-term-end-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+            term: { term_months: 1, auto_renew: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+          term_end: $response.body#/current_period/end
+      - stepId: term-ends
+        operationId: advance_test_clock
+        requestBody: { payload: { to: "{$steps.subscribe.outputs.term_end}T23:00:00Z", wait: false } }
+        successCriteria: [{ condition: $statusCode == 202 }]
+      - stepId: term-ends-settled
+        operationId: get_test_clock
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/advancing_to == null
+          - condition: $response.body#/unsettled_days/length == 0
+        onFailure:
+          - { name: wait-for-advance, type: retry, retryAfter: 10, retryLimit: 90 }
+      - stepId: ended
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "tc-term-end-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "completed"
+      - stepId: no-renewal
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1

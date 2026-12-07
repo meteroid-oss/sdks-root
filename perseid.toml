@@ -10,6 +10,9 @@ auto_merge = false
 webhooks = true
 # v2 replays a POST retried under the same `Idempotency-Key`.
 idempotency_keys = true
+# Each SDK gets a test per workflow, run against a live instance by .github/workflows/scenarios.yml
+# (skipped without METEROID_TEST_BASE_URL).
+workflows = ["scenarios/*.arazzo.yaml"]
 # RFC 6749/7662/7009 endpoints for OAuth apps: form bodies, client auth and RFC errors, which
 # OAuth libraries speak, not API-key SDKs.
 exclude = ["create_oauth_token", "introspect_oauth_token", "revoke_oauth_token"]

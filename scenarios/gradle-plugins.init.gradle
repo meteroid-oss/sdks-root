@@ -1,0 +1,9 @@
+// Gradle plugins from Maven Central first, then the Gradle Plugin Portal: the portal has answered
+// "not found" for com.vanniktech.maven.publish 0.37.0 on some CI runners while serving it to
+// others. Central has it, and the SDK's dependencies come from there anyway.
+beforeSettings { settings ->
+  settings.pluginManagement.repositories {
+    mavenCentral()
+    gradlePluginPortal()
+  }
+}

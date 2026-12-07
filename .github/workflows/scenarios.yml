@@ -1,0 +1,196 @@
+# Runs the scenarios (scenarios/*.arazzo.yaml) against a throwaway Meteroid of the `tip` images:
+# with Redocly Respect, which also checks every response against the spec, and through each SDK,
+# as the tests perseid generates from them.
+#
+# Each job starts its own instance (scenarios/stack). The `clock-…` workflows move the instance's
+# test clock, so they run apart, on an instance with TEST_CLOCK_ENABLED and an ephemeral license:
+# the secret METEROID_TEST_LICENSE_ACTIVATION_CODE (a reusable code from Meteroid's license
+# issuer, `ephemeral_hours` 1 to 24), redeemed against the variable METEROID_TEST_LICENSE_SERVER_URL
+# (https://api.meteroid.com when unset). Without it the clock jobs are skipped; if it isn't
+# accepted they fail, and the other jobs run unlicensed.
+name: Scenarios
+
+on:
+  pull_request:
+    paths: ["openapi.json", "perseid.toml", "scenarios/**", ".github/workflows/scenarios.yml"]
+  push:
+    branches: ["main"]
+    paths: ["openapi.json", "perseid.toml", "scenarios/**", ".github/workflows/scenarios.yml"]
+  # `tip` follows enterprise's main: catch a server change breaking the SDKs before it is released.
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+    inputs:
+      meteroid_version:
+        description: Image tag of meteroid-api, meteroid-worker and metering-api
+        default: tip
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scenarios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PERSEID_VERSION: "0.15.1"
+  METEROID_VERSION: ${{ inputs.meteroid_version || 'tip' }}
+
+jobs:
+  respect:
+    name: Respect (${{ matrix.pass }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [main, clock]
+    steps:
+      - uses: actions/checkout@v5
+      - id: gate
+        env:
+          PASS: ${{ matrix.pass }}
+          LICENSE: ${{ secrets.METEROID_TEST_LICENSE_ACTIVATION_CODE }}
+        run: |
+          if [ "$PASS" = clock ] && [ -z "$LICENSE" ]; then
+            echo "::notice::Clock workflows skipped: no METEROID_TEST_LICENSE_ACTIVATION_CODE secret"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Start Meteroid
+        if: steps.gate.outputs.run == 'true'
+        env:
+          TEST_CLOCK_ENABLED: ${{ matrix.pass == 'clock' }}
+          LICENSE_ACTIVATION_CODE: ${{ secrets.METEROID_TEST_LICENSE_ACTIVATION_CODE }}
+          LICENSE_SERVER_URL: ${{ vars.METEROID_TEST_LICENSE_SERVER_URL }}
+        run: scenarios/stack/up.sh >> "$GITHUB_ENV"
+      - name: Run the scenarios
+        if: steps.gate.outputs.run == 'true'
+        env:
+          PASS: ${{ matrix.pass }}
+        run: |
+          cd scenarios
+          if [ "$PASS" = clock ]; then
+            export SCENARIOS=./16-test-clock.arazzo.yaml
+          else
+            export SCENARIOS="$(ls ./*.arazzo.yaml | grep -v '/16-test-clock' | tr '\n' ' ')"
+          fi
+          ./run.sh
+      - name: Server logs
+        if: failure() && steps.gate.outputs.run == 'true'
+        run: docker compose -p meteroid-scenarios logs --no-color > server.log 2>&1 || true
+      - if: failure() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: respect-${{ matrix.pass }}-server-log
+          path: server.log
+
+  sdk:
+    name: ${{ matrix.language }} (${{ matrix.pass }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [typescript, python, go, rust, java, csharp]
+        pass: [main, clock]
+    steps:
+      - uses: actions/checkout@v5
+      - id: gate
+        env:
+          PASS: ${{ matrix.pass }}
+          LICENSE: ${{ secrets.METEROID_TEST_LICENSE_ACTIVATION_CODE }}
+        run: |
+          if [ "$PASS" = clock ] && [ -z "$LICENSE" ]; then
+            echo "::notice::Clock workflows skipped: no METEROID_TEST_LICENSE_ACTIVATION_CODE secret"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate the SDK
+        if: steps.gate.outputs.run == 'true'
+        env:
+          PERSEID_INSTALL: ${{ runner.temp }}/perseid
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/meteroid-oss/perseid/v$PERSEID_VERSION/install.sh" | sh
+          "$PERSEID_INSTALL/perseid" generate ${{ matrix.language }} --out out
+          # The tests don't publish: without the Maven Central publishing plugin, the build no
+          # longer needs the plugin repositories, which fail to serve it to some runners.
+          if [ "${{ matrix.language }}" = java ]; then
+            sed -i -e '/com\.vanniktech\.maven\.publish/d' -e '/^mavenPublishing {/,/^}/d' out/java/build.gradle
+            ! grep -q 'vanniktech\|mavenPublishing' out/java/build.gradle
+          fi
+
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'typescript'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'python'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'java'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'java'
+        uses: gradle/actions/setup-gradle@v4
+      - if: steps.gate.outputs.run == 'true' && matrix.language == 'csharp'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      # Built before the instance starts, so a slow compile doesn't eat into the tests' time.
+      - name: Build the tests
+        if: steps.gate.outputs.run == 'true'
+        working-directory: out/${{ matrix.language }}
+        run: |
+          case "${{ matrix.language }}" in
+            typescript) npm install --no-audit --no-fund && npx tsc -p tsconfig.test.json ;;
+            python) python3 -m pip install -q -e '.[dev]' ;;
+            go) go test -c -o /dev/null . ;;
+            rust) cargo test --test arazzo_workflows --no-run ;;
+            # Retried: Maven Central and the plugin portal both fail to serve a plugin to some
+            # runners for a few minutes (it reads "plugin not found").
+            java)
+              for attempt in 1 2 3 4; do
+                gradle --no-daemon --stacktrace --init-script "$GITHUB_WORKSPACE/scenarios/gradle-plugins.init.gradle" testClasses && break
+                [ "$attempt" = 4 ] && exit 1
+                echo "::warning::Gradle build failed (attempt $attempt); retrying in $((attempt * 30))s"
+                sleep $((attempt * 30))
+              done ;;
+            csharp) dotnet build ;;
+          esac
+
+      - name: Start Meteroid
+        if: steps.gate.outputs.run == 'true'
+        env:
+          TEST_CLOCK_ENABLED: ${{ matrix.pass == 'clock' }}
+          LICENSE_ACTIVATION_CODE: ${{ secrets.METEROID_TEST_LICENSE_ACTIVATION_CODE }}
+          LICENSE_SERVER_URL: ${{ vars.METEROID_TEST_LICENSE_SERVER_URL }}
+        run: scenarios/stack/up.sh >> "$GITHUB_ENV"
+      - name: Run the workflow tests
+        if: steps.gate.outputs.run == 'true'
+        run: scenarios/sdk-test.sh ${{ matrix.language }} ${{ matrix.pass }}
+      - name: Server logs
+        if: failure() && steps.gate.outputs.run == 'true'
+        run: docker compose -p meteroid-scenarios logs --no-color > server.log 2>&1 || true
+      - if: failure() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.language }}-${{ matrix.pass }}-server-log
+          path: server.log

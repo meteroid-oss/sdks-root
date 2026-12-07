@@ -1,0 +1,983 @@
+arazzo: 1.0.1
+info:
+  title: Email marketing
+  version: 0.1.0
+  description: >
+    An email marketing tool priced by contact count: each plan level includes a number of contacts
+    for a monthly fee, contacts past the level are billed in arrears, and the plan caps the emails
+    sent each month and the audiences kept. Customers move between levels as their list grows or
+    shrinks, check the send limit before each campaign, buy extra sends as an add-on, or pay per
+    pack of emails on a pay-as-you-go plan. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run, today, tomorrow]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+        today: { type: string, format: date }
+        tomorrow: { type: string, format: date, description: "The end of today's window (exclusive)." }
+
+workflows:
+  - workflowId: contacts-plan-signup
+    summary: The catalog of a contact-levels plan, and a customer signing up at 2,500 contacts.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      # Subscriptions pick their level by product code (`levels: {email_contacts: …}`), a map key:
+      # the product has a fixed code, created once per tenant and reused by later runs.
+      - stepId: contacts-product
+        operationId: create_product
+        requestBody: { payload: { code: email_contacts, name: Contacts } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      # The contact count is the largest the app reported in the period.
+      - stepId: contacts-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-contacts-{$inputs.run}"
+            name: Contacts
+            event_code: "em_contacts_{$inputs.run}"
+            aggregation: max
+            aggregation_key: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-sends-{$inputs.run}"
+            name: Emails sent
+            event_code: "em_campaign_sent_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: recipients
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "em_sends_{$inputs.run}"
+            name: Monthly email sends
+            unit: emails
+            type:
+              type: limit
+              counted_by: events
+              metric: "em-sends-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny, threshold_percents: ["80", "100"] }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type/policy/at_limit == "deny"
+      - stepId: standard
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: email_contacts
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "em-contacts-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: monthly
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "500", price: "20", overage_unit_price: "0.03" }
+                          - { included: "2500", price: "60", overage_unit_price: "0.025" }
+                          - { included: "5000", price: "100", overage_unit_price: "0.02" }
+              entitlements:
+                - { feature: "em_sends_{$inputs.run}", value: { type: limit, limit: "6000" } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/version/charges/0/preset == "usage_levels"
+          - condition: $response.body#/version/charges/0/timing/billing == "advance"
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-standard-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "active"
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-news-{$inputs.run}", name: Weekly News Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      # Signed up at the 2,500-contact level: its fee, 60, billed in advance, is the MRR.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-news-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-news-{$inputs.run}"
+            plan: "em-standard-{$inputs.run}"
+            external_id: "em-news-{$inputs.run}"
+            levels: { email_contacts: "2500" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "active"
+          - condition: $response.body#/levels/email_contacts == "2500"
+          - condition: $response.body#/mrr/amount == 6000
+        outputs:
+          id: $response.body#/id
+      - stepId: first-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/status == "finalized"
+          - condition: $response.body#/data/0/total == 6000
+      # The plan's send limit reaches the customer.
+      - stepId: send-limit
+        operationId: get_customer_entitlement
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-news-{$inputs.run}" }
+          - { name: feature, in: path, value: "em_sends_{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/value/type == "limit"
+          - condition: $response.body#/value/limit == "6000"
+      # Next month: the level's fee again, 60, and no overage yet.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "em-news-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 6000
+
+  - workflowId: contact-level-up-and-down
+    summary: A list grows past its level (moved up at once), then shrinks (moved down at the period's end, then kept).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: contacts-product
+        operationId: create_product
+        requestBody: { payload: { code: email_contacts, name: Contacts } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: contacts-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-lv-contacts-{$inputs.run}"
+            name: Contacts
+            event_code: "em_lv_contacts_{$inputs.run}"
+            aggregation: max
+            aggregation_key: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: standard
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-lv-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: email_contacts
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "em-lv-contacts-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: monthly
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "500", price: "20", overage_unit_price: "0.03" }
+                          - { included: "2500", price: "60", overage_unit_price: "0.025" }
+                          - { included: "5000", price: "100", overage_unit_price: "0.02" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-lv-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-grow-{$inputs.run}", name: Growing List Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # No level named: the lowest, 500 contacts for 20.
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-grow-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-grow-{$inputs.run}"
+            plan: "em-lv-standard-{$inputs.run}"
+            external_id: "em-grow-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/levels/email_contacts == "500"
+          - condition: $response.body#/mrr/amount == 2000
+        outputs:
+          id: $response.body#/id
+
+      # Up to 2,500 contacts on the period's first day: the whole period's difference, 60 - 20 = 40,
+      # is invoiced now, and the next invoice bills the new level, 60.
+      - stepId: preview-up
+        operationId: preview_level_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }
+          - { name: product, in: path, value: email_contacts }
+        requestBody: { payload: { included: "2500", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "upgrade"
+          - condition: $response.body#/incomplete == false
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 4000
+          - condition: $response.body#/documents/1/type == "next_invoice"
+          - condition: $response.body#/documents/1/total == 6000
+          - condition: $response.body#/subscription_after/levels/email_contacts == "2500"
+          - condition: $response.body#/subscription_after/mrr/amount == 6000
+      - stepId: level-up
+        operationId: change_level
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }
+          - { name: product, in: path, value: email_contacts }
+          - { name: Idempotency-Key, in: header, value: "em-grow-up-{$inputs.run}" }
+        requestBody: { payload: { included: "2500", when: { type: immediate } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/invoices/length == 1
+          - condition: $response.body#/subscription/levels/email_contacts == "2500"
+      # The signup's invoice, 20, then the level change's, 40.
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/0/total == 2000
+          - condition: $response.body#/data/1/total == 4000
+
+      # A list cleaned down to 400 contacts: a lower level applies at the period's end, so nothing is
+      # credited now and the next invoice bills 20.
+      - stepId: preview-down
+        operationId: preview_level_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }
+          - { name: product, in: path, value: email_contacts }
+        requestBody: { payload: { included: "500" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/direction == "downgrade"
+          - condition: $response.body#/when == "period_end"
+          - condition: $response.body#/subscription_after/mrr/amount == 2000
+      - stepId: level-down
+        operationId: change_level
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }
+          - { name: product, in: path, value: email_contacts }
+          - { name: Idempotency-Key, in: header, value: "em-grow-down-{$inputs.run}" }
+        requestBody: { payload: { included: "500", when: { type: period_end } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "scheduled"
+          - condition: $response.body#/invoices/length == 0
+        outputs:
+          scheduled: $response.body#/scheduled_change
+      - stepId: still-2500
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/levels/email_contacts == "2500"
+          - condition: $response.body#/schedule/length == 1
+      - stepId: upcoming-down
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/total == 2000
+
+      # The customer imports a new list before the period ends: the downgrade is called off.
+      - stepId: revoke-down
+        operationId: revoke_scheduled_change
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }
+          - { name: id, in: path, value: $steps.level-down.outputs.scheduled }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/schedule/length == 0
+      - stepId: kept-2500
+        operationId: get_subscription
+        parameters: [{ name: id_or_external_id, in: path, value: "em-grow-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/levels/email_contacts == "2500"
+          - condition: $response.body#/schedule/length == 0
+          - condition: $response.body#/mrr/amount == 6000
+
+  - workflowId: contact-overage
+    summary: Contacts past the level are billed in arrears at the level's overage price.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: contacts-product
+        operationId: create_product
+        requestBody: { payload: { code: email_contacts, name: Contacts } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: contacts-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-ov-contacts-{$inputs.run}"
+            name: Contacts
+            event_code: "em_ov_contacts_{$inputs.run}"
+            aggregation: max
+            aggregation_key: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: standard
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-ov-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: email_contacts
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "em-ov-contacts-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: monthly
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "500", price: "20", overage_unit_price: "0.03" }
+                          - { included: "2500", price: "60", overage_unit_price: "0.025" }
+                          - { included: "5000", price: "100", overage_unit_price: "0.02" }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-ov-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-over-{$inputs.run}", name: Big List Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      # The app reports the audience size as it changes; the period counts the largest, 2,800.
+      - stepId: contact-counts
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-over-1-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2400 } }
+              - { event_id: "em-over-2-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2800 } }
+              - { event_id: "em-over-3-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2650 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 3
+      # Metering is asynchronous: the usage is read back before the subscription bills it.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-over-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "em-ov-contacts-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "2800"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-over-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-over-{$inputs.run}"
+            plan: "em-ov-standard-{$inputs.run}"
+            external_id: "em-over-{$inputs.run}"
+            levels: { email_contacts: "2500" }
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 6000
+      # The next invoice: this period's 300 contacts over 2,500 at 0.025 = 7.50, and next period's
+      # level fee in advance, 60: 6,750.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "em-over-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 2
+          - condition: $response.body#/lines/0/amount == 750
+          - condition: $response.body#/lines/0/sub_lines/0/quantity == "300"
+          - condition: $response.body#/lines/1/amount == 6000
+          - condition: $response.body#/total == 6750
+
+  - workflowId: monthly-send-limit
+    summary: The send limit checked before each campaign, and the audiences the app counts and reports.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: contacts-product
+        operationId: create_product
+        requestBody: { payload: { code: email_contacts, name: Contacts } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: contacts-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-sl-contacts-{$inputs.run}"
+            name: Contacts
+            event_code: "em_sl_contacts_{$inputs.run}"
+            aggregation: max
+            aggregation_key: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # One event per campaign sent, carrying its recipient count.
+      - stepId: sends-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-sl-sends-{$inputs.run}"
+            name: Emails sent
+            event_code: "em_sl_campaign_sent_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: recipients
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "em_sl_sends_{$inputs.run}"
+            name: Monthly email sends
+            unit: emails
+            type:
+              type: limit
+              counted_by: events
+              metric: "em-sl-sends-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny, threshold_percents: ["80", "100"] }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Audiences are kept by the app, which reports how many a customer has: a limit it counts
+      # never resets, and refuses new ones at the limit while the existing ones stay.
+      - stepId: audiences-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "em_sl_audiences_{$inputs.run}"
+            name: Audiences
+            unit: audiences
+            type: { type: limit, counted_by: app }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/type/policy/at_limit == "deny_new"
+          - condition: $response.body#/type/policy/resets/type == "never"
+      - stepId: standard
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-sl-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: email_contacts
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "em-sl-contacts-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: monthly
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "500", price: "20", overage_unit_price: "0.03" }
+                          - { included: "2500", price: "60", overage_unit_price: "0.025" }
+              entitlements:
+                - { feature: "em_sl_sends_{$inputs.run}", value: { type: limit, limit: "6000" } }
+                - { feature: "em_sl_audiences_{$inputs.run}", value: { type: limit, limit: "5" } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-sl-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-sender-{$inputs.run}", name: Sender Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-sender-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-sender-{$inputs.run}"
+            plan: "em-sl-standard-{$inputs.run}"
+            external_id: "em-sender-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+
+      # Two campaigns sent this month: 3,000 + 2,800 = 5,800 emails.
+      - stepId: campaigns
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-camp-1-{$inputs.run}", code: "em_sl_campaign_sent_{$inputs.run}", customer: "em-sender-{$inputs.run}", properties: { recipients: 3000, campaign: spring-sale } }
+              - { event_id: "em-camp-2-{$inputs.run}", code: "em_sl_campaign_sent_{$inputs.run}", customer: "em-sender-{$inputs.run}", properties: { recipients: 2800, campaign: newsletter-12 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 2
+      # A campaign to 200 more fits exactly: 5,800 + 200 = 6,000, near the limit.
+      - stepId: check-200
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }]
+        requestBody: { payload: { feature: "em_sl_sends_{$inputs.run}", requested: "200" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/used == "5800"
+          - condition: $response.body#/limit == "6000"
+          - condition: $response.body#/remaining == "200"
+          - condition: $response.body#/near_limit == true
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      # One to 1,000 does not: 6,800 > 6,000, refused until the limit resets with the next period.
+      - stepId: check-1000
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }]
+        requestBody: { payload: { feature: "em_sl_sends_{$inputs.run}", requested: "1000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+          - condition: $response.body#/reason_type == "denied"
+
+      # The app reports the customer's 4 audiences, then a fifth created.
+      - stepId: report-audiences
+        operationId: report_entitlement_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }
+          - { name: feature, in: path, value: "em_sl_audiences_{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "em-aud-set-{$inputs.run}" }
+        requestBody: { payload: { set: "4" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/count == "4"
+          - condition: $response.body#/applied == true
+      - stepId: check-fifth
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }]
+        requestBody: { payload: { feature: "em_sl_audiences_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/remaining == "1"
+      - stepId: add-fifth
+        operationId: report_entitlement_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }
+          - { name: feature, in: path, value: "em_sl_audiences_{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "em-aud-add-{$inputs.run}" }
+        requestBody: { payload: { add: "1" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/count == "5"
+          - condition: $response.body#/replayed == false
+      # A retried report is answered from the store, not counted twice.
+      - stepId: add-fifth-retried
+        operationId: report_entitlement_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }
+          - { name: feature, in: path, value: "em_sl_audiences_{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "em-aud-add-{$inputs.run}" }
+        requestBody: { payload: { add: "1" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/count == "5"
+      - stepId: check-sixth
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "em-sender-{$inputs.run}" }]
+        requestBody: { payload: { feature: "em_sl_audiences_{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/reason == "limit_reached"
+          - condition: $response.body#/used == "5"
+
+  - workflowId: extra-sends-add-on
+    summary: A customer near its send limit buys two packs of 10,000 extra sends for the month.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: contacts-product
+        operationId: create_product
+        requestBody: { payload: { code: email_contacts, name: Contacts } }
+        successCriteria: [{ condition: $statusCode == 201 || $statusCode == 409 }]
+      - stepId: boost-product
+        operationId: create_product
+        requestBody: { payload: { code: "em-boost-{$inputs.run}", name: Extra sends } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: contacts-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-xs-contacts-{$inputs.run}"
+            name: Contacts
+            event_code: "em_xs_contacts_{$inputs.run}"
+            aggregation: max
+            aggregation_key: count
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-xs-sends-{$inputs.run}"
+            name: Emails sent
+            event_code: "em_xs_campaign_sent_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: recipients
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-feature
+        operationId: create_feature
+        requestBody:
+          payload:
+            code: "em_xs_sends_{$inputs.run}"
+            name: Monthly email sends
+            unit: emails
+            type:
+              type: limit
+              counted_by: events
+              metric: "em-xs-sends-{$inputs.run}"
+              policy: { resets: { type: billing_cycle }, at_limit: deny }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Each pack adds 10,000 sends a month for 15; a customer may hold several.
+      - stepId: boost-add-on
+        operationId: create_add_on
+        requestBody:
+          payload:
+            code: "em-boost-10k-{$inputs.run}"
+            name: 10,000 extra sends
+            charge:
+              product: "em-boost-{$inputs.run}"
+              preset: flat_fee
+              prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "15" } }]
+            entitlements:
+              - { feature: "em_xs_sends_{$inputs.run}", value: { type: limit, limit: "10000" }, effect: add }
+            self_serviceable: true
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/entitlements/0/effect == "add"
+      - stepId: standard
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-xs-standard-{$inputs.run}"
+            name: Standard
+            draft:
+              currency: USD
+              charges:
+                - product: email_contacts
+                  preset: usage_levels
+                  quantity: { type: metered, metric: "em-xs-contacts-{$inputs.run}" }
+                  prices:
+                    - option: "*"
+                      currency: USD
+                      cadence: monthly
+                      model:
+                        type: levels
+                        levels:
+                          - { included: "500", price: "20", overage_unit_price: "0.03" }
+                          - { included: "2500", price: "60", overage_unit_price: "0.025" }
+              entitlements:
+                - { feature: "em_xs_sends_{$inputs.run}", value: { type: limit, limit: "6000" } }
+              add_ons: [{ add_on: "em-boost-10k-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-xs-standard-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-promo-{$inputs.run}", name: Holiday Promo Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-promo-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-promo-{$inputs.run}"
+            plan: "em-xs-standard-{$inputs.run}"
+            external_id: "em-promo-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 2000
+        outputs:
+          id: $response.body#/id
+      - stepId: campaign
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-promo-1-{$inputs.run}", code: "em_xs_campaign_sent_{$inputs.run}", customer: "em-promo-{$inputs.run}", properties: { recipients: 5500 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # The holiday campaign to 12,000 is refused: 5,500 + 12,000 > 6,000.
+      - stepId: holiday-refused
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "em-promo-{$inputs.run}" }]
+        requestBody: { payload: { feature: "em_xs_sends_{$inputs.run}", requested: "12000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == false
+          - condition: $response.body#/used == "5500"
+          - condition: $response.body#/reason == "limit_reached"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+
+      # Two packs bought now, on the period's first day: 2 × 15 = 30 invoiced for the whole period.
+      - stepId: preview-packs
+        operationId: preview_amendment
+        parameters: [{ name: id_or_external_id, in: path, value: "em-promo-{$inputs.run}" }]
+        requestBody:
+          payload:
+            add_ons: { add: [{ add_on: "em-boost-10k-{$inputs.run}", quantity: 2 }] }
+            when: { type: immediate }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/documents/0/type == "invoice"
+          - condition: $response.body#/documents/0/total == 3000
+          - condition: $response.body#/subscription_after/mrr/amount == 5000
+      - stepId: buy-packs
+        operationId: amend_subscription
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-promo-{$inputs.run}" }
+          - { name: Idempotency-Key, in: header, value: "em-promo-packs-{$inputs.run}" }
+        requestBody:
+          payload:
+            add_ons: { add: [{ add_on: "em-boost-10k-{$inputs.run}", quantity: 2 }] }
+            when: { type: immediate }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "applied"
+          - condition: $response.body#/subscription/add_ons/0/quantity == 2
+      # 6,000 + 2 × 10,000 = 26,000 sends: the campaign now fits, 5,500 + 12,000 = 17,500.
+      - stepId: holiday-allowed
+        operationId: check_entitlement
+        parameters: [{ name: id_or_external_id, in: path, value: "em-promo-{$inputs.run}" }]
+        requestBody: { payload: { feature: "em_xs_sends_{$inputs.run}", requested: "12000" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/allowed == true
+          - condition: $response.body#/limit == "26000"
+          - condition: $response.body#/remaining == "20500"
+      - stepId: invoices
+        operationId: list_invoices
+        parameters:
+          - { name: subscription, in: query, value: $steps.subscribe.outputs.id }
+          - { name: order, in: query, value: asc }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2
+          - condition: $response.body#/data/1/total == 3000
+
+  - workflowId: pay-as-you-go-sends
+    summary: No monthly plan fee; emails are billed per started pack of 5,000.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "em-payg-{$inputs.run}", name: Email sends } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-pg-sends-{$inputs.run}"
+            name: Emails sent
+            event_code: "em_pg_campaign_sent_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: recipients
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-payg-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "em-payg-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "em-pg-sends-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: package, package_size: 5000, package_price: "25" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-payg-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-occasional-{$inputs.run}", name: Occasional Sender Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Sent before the subscription, this period: 8,000 + 4,300 = 12,300 emails.
+      - stepId: campaigns
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-occ-1-{$inputs.run}", code: "em_pg_campaign_sent_{$inputs.run}", customer: "em-occasional-{$inputs.run}", properties: { recipients: 8000 } }
+              - { event_id: "em-occ-2-{$inputs.run}", code: "em_pg_campaign_sent_{$inputs.run}", customer: "em-occasional-{$inputs.run}", properties: { recipients: 4300 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # Metering is asynchronous: the usage is read back before the subscription bills it.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-occasional-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "em-pg-sends-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "12300"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-occ-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-occasional-{$inputs.run}"
+            plan: "em-payg-{$inputs.run}"
+            external_id: "em-occasional-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 0
+      # 12,300 emails are 3 started packs of 5,000: 3 × 25 = 75, billed at the period's end.
+      - stepId: upcoming
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "em-occasional-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/sub_lines/0/quantity == "3"
+          - condition: $response.body#/total == 7500
+  - workflowId: send-cost-estimate-licensed
+    summary: Before a campaign, what it would add to the pay-as-you-go invoice (usage costs need a license).
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "em-est-{$inputs.run}", name: Email sends } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: sends-metric
+        operationId: create_metric
+        requestBody:
+          payload:
+            code: "em-es-sends-{$inputs.run}"
+            name: Emails sent
+            event_code: "em_es_campaign_sent_{$inputs.run}"
+            aggregation: sum
+            aggregation_key: recipients
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "em-est-{$inputs.run}"
+            name: Pay as you go
+            draft:
+              currency: USD
+              charges:
+                - product: "em-est-{$inputs.run}"
+                  preset: usage
+                  quantity: { type: metered, metric: "em-es-sends-{$inputs.run}" }
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: package, package_size: 5000, package_price: "25" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "em-est-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody: { payload: { external_id: "em-planner-{$inputs.run}", name: Campaign Planner Co, currency: USD } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      # Sent before the subscription, this period: 8,000 + 4,300 = 12,300 emails.
+      - stepId: campaigns
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-plan-1-{$inputs.run}", code: "em_es_campaign_sent_{$inputs.run}", customer: "em-planner-{$inputs.run}", properties: { recipients: 8000 } }
+              - { event_id: "em-plan-2-{$inputs.run}", code: "em_es_campaign_sent_{$inputs.run}", customer: "em-planner-{$inputs.run}", properties: { recipients: 4300 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # Metering is asynchronous: the usage is read back before the subscription bills it.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-planner-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "em-es-sends-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "12300"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "em-plan-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "em-planner-{$inputs.run}"
+            plan: "em-est-{$inputs.run}"
+            external_id: "em-planner-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 0
+      # 12,300 emails are 3 started packs of 5,000. A campaign to 2,700 more fills the third
+      # (15,000): it adds nothing.
+      - stepId: estimate-fits
+        operationId: estimate_subscription_usage
+        parameters: [{ name: id_or_external_id, in: path, value: "em-planner-{$inputs.run}" }]
+        requestBody: { payload: { code: "em_es_campaign_sent_{$inputs.run}", properties: { recipients: 2700 } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/complete == true
+          - condition: $response.body#/metrics/0/quantity == "2700"
+          - condition: $response.body#/totals/0/amount_decimal == "0"
+      # One to 2,701 starts a fourth: 25 more.
+      - stepId: estimate-next-pack
+        operationId: estimate_subscription_usage
+        parameters: [{ name: id_or_external_id, in: path, value: "em-planner-{$inputs.run}" }]
+        requestBody: { payload: { code: "em_es_campaign_sent_{$inputs.run}", properties: { recipients: 2701 } } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/totals/0/amount_decimal == "25"
