@@ -5,8 +5,7 @@ name = "Meteroid"
 base_url = "https://api.meteroid.com"
 sdks = ["rust", "typescript", "python", "go", "java", "csharp"]
 repo = "meteroid-oss/meteroid-{lang}"
-# Off until the v2 SDKs have shipped once: their pull requests are reviewed before release.
-auto_merge = false
+auto_merge = true
 webhooks = true
 # v2 replays a POST retried under the same `Idempotency-Key`.
 idempotency_keys = true
