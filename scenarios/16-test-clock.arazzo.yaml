@@ -2296,6 +2296,7 @@ workflows:
           - condition: $response.body#/dunning_status == "exhausted"
           - condition: $response.body#/amount_due > 0
           - condition: $response.body#/amount_due < 2500
+          - condition: $response.body#/credit_notes/length == 1
         onFailure:
           - { name: wait-for-the-charge, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: cancelled
