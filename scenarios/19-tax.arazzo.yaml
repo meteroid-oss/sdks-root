@@ -1,0 +1,508 @@
+arazzo: 1.0.1
+info:
+  title: Selling in Europe
+  version: 0.1.0
+  description: >
+    A SaaS invoicing European companies: a German customer taxed at its VAT rate, a French business
+    with a VAT number under reverse charge, an exempt association, the tax given back by a credit
+    note, a draft taxed again once its customer's status changes, and a customer billed in euros
+    once the tenant bills in them. Amounts are in cents.
+sourceDescriptions:
+  - name: meteroid
+    type: openapi
+    url: ../openapi.json
+
+components:
+  inputs:
+    run:
+      type: object
+      required: [api_key, run]
+      properties:
+        api_key: { type: string, format: password }
+        run: { type: string, description: Unique per run; suffixes every code and external id. }
+
+workflows:
+  - workflowId: vat-at-the-customer-rate
+    summary: >-
+      A German customer billed at 19% VAT, its rate printed on the invoice and the upcoming one; a
+      credit note gives the tax back with the price.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "eu-vat-{$inputs.run}", name: Analytics } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "eu-vat-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "eu-vat-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "eu-vat-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "eu-vat-{$inputs.run}"
+            name: Spree Analytics GmbH
+            currency: USD
+            billing_address: { line1: Unter den Linden 1, city: Berlin, postal_code: "10117", country: DE }
+            tax:
+              vat_number: DE811907980
+              custom_rates: [{ tax_code: DE-VAT-19, name: VAT, rate: "19" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/billing_address/country == "DE"
+          - condition: $response.body#/tax/status == "taxable"
+          - condition: $response.body#/tax/custom_rates/0/rate == "19"
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-vat-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-vat-{$inputs.run}"
+            plan: "eu-vat-{$inputs.run}"
+            external_id: "eu-vat-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      # 100.00 + 19% = 119.00.
+      - stepId: invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/subtotal == 10000
+          - condition: $response.body#/data/0/tax == 1900
+          - condition: $response.body#/data/0/total == 11900
+          - condition: $response.body#/data/0/amount_due == 11900
+          - condition: $response.body#/data/0/taxes/length == 1
+          - condition: $response.body#/data/0/taxes/0/name == "VAT"
+          - condition: $response.body#/data/0/taxes/0/rate == "19"
+          - condition: $response.body#/data/0/taxes/0/reference == "DE-VAT-19"
+          - condition: $response.body#/data/0/taxes/0/taxable_amount == 10000
+          - condition: $response.body#/data/0/taxes/0/amount == 1900
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+        outputs:
+          id: $response.body#/data/0/id
+      - stepId: line-taxed
+        operationId: get_invoice
+        parameters: [{ name: id, in: path, value: $steps.invoice.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/lines/0/amount == 10000
+          - condition: $response.body#/lines/0/tax_rate == "19"
+          - condition: $response.body#/lines/0/tax == 1900
+          - condition: $response.body#/customer_details/billing_address/country == "DE"
+      - stepId: next-month
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "eu-vat-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/tax == 1900
+          - condition: $response.body#/total == 11900
+      - stepId: paid
+        operationId: mark_invoice_paid
+        parameters:
+          - { name: id, in: path, value: $steps.invoice.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "eu-vat-paid-{$inputs.run}" }
+        requestBody: { payload: { reference: "SEPA-{$inputs.run}" } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/amount_paid == 11900
+      # The whole invoice credited: 100.00 and its 19.00 of VAT back to the customer's balance.
+      - stepId: credit
+        operationId: create_credit_note
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-vat-note-{$inputs.run}" }]
+        requestBody: { payload: { invoice: $steps.invoice.outputs.id, type: credit_to_balance, reason: Service outage } }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/subtotal < 0
+          - condition: $response.body#/tax < 0
+          - condition: $response.body#/credited == 11900
+          - condition: $response.body#/taxes/0/rate == "19"
+
+  - workflowId: eu-reverse-charge
+    summary: A French business with a VAT number is invoiced without VAT, the reverse charge printed.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "eu-rc-{$inputs.run}", name: Analytics } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "eu-rc-{$inputs.run}"
+            name: Business
+            draft:
+              currency: USD
+              charges:
+                - product: "eu-rc-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "100" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "eu-rc-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "eu-rc-{$inputs.run}"
+            name: Rivoli Data SAS
+            currency: USD
+            billing_address: { line1: 1 rue de Rivoli, city: Paris, postal_code: "75001", country: FR }
+            tax: { status: reverse_charge, vat_number: FR40303265045 }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/tax/status == "reverse_charge"
+          - condition: $response.body#/tax/vat_number == "FR40303265045"
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-rc-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-rc-{$inputs.run}"
+            plan: "eu-rc-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      # 100.00, no VAT: the customer accounts for it.
+      - stepId: invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/subtotal == 10000
+          - condition: $response.body#/data/0/tax == 0
+          - condition: $response.body#/data/0/total == 10000
+          - condition: $response.body#/data/0/taxes/length == 1
+          - condition: $response.body#/data/0/taxes/0/exemption == "reverse_charge"
+          - condition: $response.body#/data/0/taxes/0/taxable_amount == 10000
+          - condition: $response.body#/data/0/taxes/0/amount == 0
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+
+      # A line typed at 20% is not taxed either: the customer's status wins over the typed rate.
+      - stepId: one-off-invoice
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-rc-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-rc-{$inputs.run}"
+            status: finalized
+            lines: [{ name: Onboarding, quantity: "1", unit_price: "300", tax_rate: "20" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/subtotal == 30000
+          - condition: $response.body#/tax == 0
+          - condition: $response.body#/total == 30000
+          - condition: $response.body#/lines/0/tax == 0
+          - condition: $response.body#/taxes/0/exemption == "reverse_charge"
+
+  - workflowId: tax-exempt-association
+    summary: >-
+      An exempt association is invoiced without tax, its legal mention printed, on its
+      subscription's invoices and on one written by hand.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "eu-ex-{$inputs.run}", name: Analytics } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "eu-ex-{$inputs.run}"
+            name: Nonprofit
+            draft:
+              currency: USD
+              charges:
+                - product: "eu-ex-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: USD, cadence: monthly, model: { type: flat, price: "20" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "eu-ex-{$inputs.run}" }]
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "eu-ex-{$inputs.run}"
+            name: Hilfswerk e.V.
+            currency: USD
+            billing_address: { city: Hamburg, country: DE }
+            tax: { status: exempt, exemption_reason: Steuerbefreit nach § 4 Nr. 22 UStG }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/tax/status == "exempt"
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-ex-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-ex-{$inputs.run}"
+            plan: "eu-ex-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
+      - stepId: subscription-invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/tax == 0
+          - condition: $response.body#/data/0/total == 2000
+          - condition: $response.body#/data/0/taxes/0/exemption == "tax_exempt"
+          - condition: $response.body#/data/0/taxes/0/exemption_reason == "Steuerbefreit nach § 4 Nr. 22 UStG"
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+      # A one-off invoice follows the customer's tax status too.
+      - stepId: one-off-invoice
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-ex-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-ex-{$inputs.run}"
+            status: finalized
+            lines: [{ name: Workshop, quantity: "1", unit_price: "300" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/tax == 0
+          - condition: $response.body#/total == 30000
+          - condition: $response.body#/taxes/0/exemption == "tax_exempt"
+          - condition: $response.body#/taxes/0/exemption_reason == "Steuerbefreit nach § 4 Nr. 22 UStG"
+
+  - workflowId: one-off-draft-retaxed
+    summary: >-
+      A workshop drafted for a customer taxed at 20%; before it is issued, the customer proves it is
+      exempt: the draft, refreshed, is taxed by its new status, its lines kept as written.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "eu-rf-{$inputs.run}"
+            name: Kulturverein Elbe
+            currency: USD
+            billing_address: { city: Dresden, country: DE }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/tax/status == "taxable"
+      # 300.00 + 20% = 360.00.
+      - stepId: draft
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-rf-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-rf-{$inputs.run}"
+            status: draft
+            lines: [{ name: Workshop, quantity: "1", unit_price: "300", tax_rate: "20" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == "draft"
+          - condition: $response.body#/tax == 6000
+          - condition: $response.body#/total == 36000
+        outputs:
+          id: $response.body#/id
+      - stepId: exempt
+        operationId: update_customer
+        parameters: [{ name: id_or_external_id, in: path, value: "eu-rf-{$inputs.run}" }]
+        requestBody:
+          contentType: application/merge-patch+json
+          payload:
+            tax: { status: exempt, exemption_reason: Steuerbefreit nach § 4 Nr. 22 UStG, custom_rates: [] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/tax/status == "exempt"
+      - stepId: refreshed
+        operationId: refresh_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "eu-rf-refresh-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "draft"
+          - condition: $response.body#/lines/length == 1
+          - condition: $response.body#/lines/0/name == "Workshop"
+          - condition: $response.body#/tax == 0
+          - condition: $response.body#/total == 30000
+          - condition: $response.body#/taxes/0/exemption == "tax_exempt"
+          - condition: $response.body#/taxes/0/exemption_reason == "Steuerbefreit nach § 4 Nr. 22 UStG"
+      - stepId: finalize
+        operationId: finalize_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "eu-rf-finalize-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == "finalized"
+          - condition: $response.body#/amount_due == 30000
+      - stepId: issued-not-refreshed
+        operationId: refresh_invoice
+        parameters:
+          - { name: id, in: path, value: $steps.draft.outputs.id }
+          - { name: Idempotency-Key, in: header, value: "eu-rf-refresh-2-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/code == "invoice_not_draft"
+
+  - workflowId: billed-in-euros
+    summary: >-
+      The tenant starts billing in euros: a German customer subscribes to a plan priced in EUR, and
+      is invoiced in EUR at its VAT rate, by subscription and by hand.
+    inputs: { $ref: "#/components/inputs/run" }
+    x-security:
+      - schemeName: bearer_auth
+        values: { token: $inputs.api_key }
+    steps:
+      - stepId: tenant
+        operationId: get_tenant
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/currency == "USD"
+      # Replaced whole: the scenarios bill in USD and EUR. Saving it again changes nothing.
+      - stepId: currencies
+        operationId: update_tenant
+        requestBody:
+          contentType: application/merge-patch+json
+          payload: { available_currencies: [USD, EUR] }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/currency == "USD"
+          - condition: $response.body#/available_currencies/length == 2
+      - stepId: product
+        operationId: create_product
+        requestBody: { payload: { code: "eu-eur-{$inputs.run}", name: Analytics } }
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: plan
+        operationId: create_plan
+        requestBody:
+          payload:
+            code: "eu-eur-{$inputs.run}"
+            name: Business Europe
+            draft:
+              currency: EUR
+              charges:
+                - product: "eu-eur-{$inputs.run}"
+                  preset: flat_fee
+                  prices: [{ option: "*", currency: EUR, cadence: monthly, model: { type: flat, price: "89" } }]
+        successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: publish
+        operationId: publish_plan_draft
+        parameters: [{ name: id_or_code, in: path, value: "eu-eur-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/version/currency == "EUR"
+      - stepId: customer
+        operationId: create_customer
+        requestBody:
+          payload:
+            external_id: "eu-eur-{$inputs.run}"
+            name: Isar Logistik GmbH
+            currency: EUR
+            billing_address: { line1: Marienplatz 8, city: München, postal_code: "80331", country: DE }
+            tax:
+              vat_number: DE129273398
+              custom_rates: [{ tax_code: DE-VAT-19, name: VAT, rate: "19" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/currency == "EUR"
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-eur-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-eur-{$inputs.run}"
+            plan: "eu-eur-{$inputs.run}"
+            external_id: "eu-eur-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/currency == "EUR"
+          - condition: $response.body#/mrr/amount == 8900
+          - condition: $response.body#/mrr/currency == "EUR"
+        outputs:
+          id: $response.body#/id
+      # €89.00 + 19% = €105.91.
+      - stepId: invoice
+        operationId: list_invoices
+        parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/currency == "EUR"
+          - condition: $response.body#/data/0/subtotal == 8900
+          - condition: $response.body#/data/0/tax == 1691
+          - condition: $response.body#/data/0/total == 10591
+          - condition: $response.body#/data/0/amount_due == 10591
+          - condition: $response.body#/data/0/taxes/0/rate == "19"
+        onFailure:
+          - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
+      - stepId: next-month
+        operationId: get_upcoming_invoice
+        parameters: [{ name: id_or_external_id, in: path, value: "eu-eur-{$inputs.run}" }]
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/currency == "EUR"
+          - condition: $response.body#/total == 10591
+      # Training by hand, in the customer's currency: €450.00 + 19% = €535.50.
+      - stepId: one-off-invoice
+        operationId: create_invoice
+        parameters: [{ name: Idempotency-Key, in: header, value: "eu-eur-invoice-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "eu-eur-{$inputs.run}"
+            currency: EUR
+            status: finalized
+            lines: [{ name: Training day, quantity: "1", unit_price: "450" }]
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/currency == "EUR"
+          - condition: $response.body#/subtotal == 45000
+          - condition: $response.body#/tax == 8550
+          - condition: $response.body#/total == 53550
+      - stepId: eur-invoices
+        operationId: list_invoices
+        parameters:
+          - { name: customer, in: query, value: "eu-eur-{$inputs.run}" }
+          - { name: currency, in: query, value: EUR }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 2

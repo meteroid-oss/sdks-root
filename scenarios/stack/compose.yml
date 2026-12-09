@@ -53,6 +53,9 @@ x-meteroid: &meteroid
   TEST_CLOCK_ENABLED: ${TEST_CLOCK_ENABLED:-false}
   # Passed on only when set: the worker redeems it, the API then loads the license it stored.
   LICENSE_ACTIVATION_CODE:
+  # Webhooks may go to `receiver` (plain HTTP, a private address), which the SSRF guard refuses
+  # by default.
+  WEBHOOK_ALLOW_PRIVATE_DESTINATIONS: "true"
   # The issuer LICENSE_ACTIVATION_CODE is redeemed against (production's by default).
   LICENSE_SERVER_URL: ${LICENSE_SERVER_URL:-https://api.meteroid.com}
 
@@ -157,6 +160,14 @@ services:
       test: ["CMD", "/bin/grpc_health_probe", "-addr=:50062"]
       interval: 2s
       retries: 150
+    logging: *logging
+
+  # A webhook endpoint answering 2xx only to a valid Standard Webhooks signature, the secret in
+  # its URL: `http://receiver:8080/hook?secret=whsec_…` (receiver/receiver.py).
+  receiver:
+    image: mirror.gcr.io/library/python:3.13-alpine
+    command: [python, -u, /receiver.py]
+    volumes: [./receiver/receiver.py:/receiver.py:ro]
     logging: *logging
 
 volumes:

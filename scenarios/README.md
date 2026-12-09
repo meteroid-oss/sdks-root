@@ -71,6 +71,8 @@ sandbox tenant) for `run.sh` yourself.
   - advance to a date of the workflow's own subscription, read from a step, at `T23:00:00Z`
     (renewals fire at the time of day the subscription was created);
   - for an invoice, advance to its `finalized_on` (upcoming invoice), not to the period's end;
+  - for a payment retry, advance to the invoice's `next_payment_attempt_at`, as it is (a
+    date-time), not to a number of days counted from the policy;
   - advance with `wait: false` (202), then poll `get_test_clock` until `advancing_to == null` and
     `unsettled_days/length == 0`;
   - name the workflow `clock-…`: CI runs those apart, on a fresh instance, one at a time.
@@ -89,18 +91,27 @@ sandbox tenant) for `run.sh` yourself.
 | `08-data-warehouse` | data warehouse (Snowflake, Databricks) | compute credits on demand, capacity drawdown and overage, contract price, upgrade to capacity |
 | `09-cloud-hosting` | frontend cloud (Vercel, Netlify) | included usage and overage, graduated builds, levels, members, cancellation |
 | `10-observability` | observability (Datadog) | per host, log volume tiers, annual commit vs on demand, APM add-on, back-billing, event corrections |
-| `11-payments-platform` | payments (Stripe, Adyen) | percentage + fixed fee, negotiated rates, volume tiers, disputes, manual invoices, voids |
-| `12-communications-api` | communications API (Twilio) | rates by country, volume discount, prepaid balance, usage corrections, webhooks |
+| `11-payments-platform` | payments (Stripe, Adyen) | percentage + fixed fee, negotiated rates, volume tiers, disputes, manual invoices, voids, card payment refunded to the card, write-off reversed by a late payment, credit note drafted then voided, automatic collection paused, dunning policy |
+| `12-communications-api` | communications API (Twilio) | rates by country, volume discount, prepaid balance, usage corrections, webhooks, business events delivered and signed |
 | `13-email-marketing` | email marketing (Mailchimp, Brevo) | contact levels, overage, send limits, send packs, pay as you go |
-| `14-consumer-subscription` | consumer (Netflix, Spotify) | plans, checkout, annual switch, downgrade, coupon, cancellation, refund |
+| `14-consumer-subscription` | consumer (Netflix, Spotify) | plans, checkout (abandoned, paid), upgrade sold at a checkout and paid, annual switch, downgrade, coupon, cancellation, refund |
 | `15-dev-platform` | developer platform (GitHub, CircleCI) | free limits with grace, upgrade, plans per workspace, overrides |
-| `16-test-clock` | any (test instance only) | usage invoiced at period end, renewal, trial converting, cancellation taking effect, credit lapsing |
+| `16-test-clock` | any (test instance only) | usage invoiced at period end, renewal, trial converting, cancellation taking effect, credit lapsing, cards and top-ups, ramps and terms, renewals charged to a card, decline recovered, retries exhausted (each retry when the invoice plans it), dunning paused mid-way, subscription cancelled by the dunning policy, price rollout, coupon ending, seats renewing, final invoice |
+| `17-contracts` | sales-led contracts | ramps, timeline edits, quotes, lock-in, termination fee, opt-out notice, plan templates |
+| `18-self-serve` | any | cancel flow configuration, sign-up plan |
+| `19-tax` | SaaS selling in Europe | VAT at the customer's rate, reverse charge, exempt customer (subscription and one-off invoices), draft retaxed on refresh, billed in EUR |
+
+Webhook deliveries go to `receiver` (`stack/receiver/receiver.py`), which answers 2xx only to a
+valid Standard Webhooks signature for the secret in its URL (`http://receiver:8080/hook?secret=…`).
 
 Workflows ending in `-licensed` need an Enterprise license: without one they fail with 403 `feature_not_available`.
 
 ## Runner limits (Redocly Respect)
 
 - No negative literals in criteria (`== -1000` is refused): assert `< 0` and the positive fields.
+- A field left out of a response can't be asserted absent: `== null` fails on a pointer that
+  reaches no value (`next_payment_attempt_at`, `dunning_status` once there is none). `== null`
+  works only on a field sent as `null`.
 - All workflows of a file share one `run`: prefix codes per workflow too.
 - Codes with their own pattern (credit units: `^[A-Z][A-Z0-9_]{3,15}$`) can't carry the run
   suffix: fixed codes, created with `201 || 409`.
