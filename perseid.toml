@@ -152,3 +152,7 @@ update_retention_settings = "update_settings"
 # `Me` would make the `me` resource `meApi`.
 [models]
 Me = "Caller"
+
+# The spec and docs data of api/ in the docs site, once every SDK is released.
+[targets.docs]
+repo = "meteroid-oss/docs-rewrite"
