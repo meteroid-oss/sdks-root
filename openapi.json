@@ -7219,7 +7219,7 @@
           "Customers"
         ],
         "summary": "List a customer's payment methods",
-        "description": "The instruments the customer saved and has not removed, newest first unless `order=asc`,\npaged by cursor. Read only: a customer adds one through checkout or the portal.",
+        "description": "The instruments the customer saved and has not removed, newest first unless `order=asc`,\npaged by cursor. A customer adds one through checkout or the portal.",
         "operationId": "list_payment_methods",
         "parameters": [
           {
@@ -7398,6 +7398,67 @@
           "404": {
             "$ref": "#/components/responses/NotFound",
             "description": "Not found, or removed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-meteroid-edition": "oss"
+      },
+      "delete": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Remove a customer's payment method",
+        "description": "Detaches it at the payment provider, which can no longer charge it. When it was the default,\nthe customer's newest usable method becomes the default. A subscription it paid falls back to\nthe customer's other methods, or to dunning when none is left. Removing it again is a no-op.",
+        "operationId": "remove_payment_method",
+        "parameters": [
+          {
+            "name": "id_or_external_id",
+            "in": "path",
+            "description": "Customer id, or its external id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Payment method id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent",
+            "description": "Removed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -10117,7 +10178,7 @@
           "AI"
         ],
         "summary": "Ingest LiteLLM logs",
-        "description": "Plan feature.\n\nFor LiteLLM's generic API logger (`callbacks: [\"generic_api\"]`): a JSON array\n(`json_array`), one payload (`single`) or NDJSON. Each successful call becomes one\n`llm_tokens` event per token class, `event_id` `<litellm_call_id>:<class>`, so a resent batch\nbills once. `Meteroid-Customer-From` names where the customer's external id is (default\n`customer_org_alias,end_user,team_alias`; also `customer_member_id`, `team_id`, `user_id`,\n`key_alias`); `Meteroid-Event-Code` sets the event code. Payloads with no known customer are\nin `rejected`.",
+        "description": "Plan feature.\n\nBills the calls LiteLLM's generic API logger sends, one `llm_tokens` event per token class,\nkeyed by call id and start time so a resent batch bills once. `Meteroid-Customer-From` picks\nthe customer's identity, `customer_org_alias,team_id` by default.",
         "operationId": "ingest_litellm_logs",
         "requestBody": {
           "content": {
@@ -10208,7 +10269,7 @@
           "AI"
         ],
         "summary": "Export OTLP traces",
-        "description": "Plan feature.\n\nBills the LLM calls in an AI gateway's OTLP/HTTP trace export (endpoint\n`/api/v2/events/otlp`): protobuf or JSON, gzipped or not, answered in kind. Each span with\n`gen_ai.usage.*` token attributes becomes one `llm_tokens` event per token class, `event_id`\n`<request id>:<class>`, so a resent batch bills once. Other spans are ignored.\n\n- `Meteroid-Customer-From`: attributes holding the customer's external id (default\n  `meteroid.customer`, then LiteLLM's organization alias, end user and team alias).\n- `Meteroid-Request-Id-From`: default `litellm.call_id`, `gen_ai.request.id`, else\n  `<trace id>-<span id>`.\n- `Meteroid-Event-Code`: another event code.\n- `Meteroid-Input-Excludes-Cache`: providers (`gen_ai.provider.name`, `*` for all) whose\n  input tokens exclude the cache.\n\nSpans with no known customer are counted in `partialSuccess.rejectedSpans`.",
+        "description": "Plan feature.\n\nBills the LLM spans of an OTLP/HTTP trace export, one `llm_tokens` event per token class,\nkeyed by request id and span start so a resent batch bills once. The `Meteroid-*` headers\nchoose where the customer and request id are read, by default `meteroid.customer`, then\nLiteLLM's organization alias and team id.",
         "operationId": "export_traces",
         "requestBody": {
           "content": {
@@ -36989,9 +37050,14 @@
         "description": "The usage levels a visitor picks between.",
         "required": [
           "name",
-          "levels"
+          "levels",
+          "counts_money"
         ],
         "properties": {
+          "counts_money": {
+            "type": "boolean",
+            "description": "Its metric counts money: a level is an amount in the page's currency, its overage rate a\nshare of the amount past it."
+          },
           "levels": {
             "type": "array",
             "items": {
@@ -40437,6 +40503,10 @@
             "maxLength": 64,
             "pattern": "^[a-z0-9][a-z0-9_-]*$"
           },
+          "counts_money": {
+            "type": "boolean",
+            "description": "Its usage is an amount of money in the subscription's currency: in whole units, or in\ncents with a unit conversion factor of 100. Required to bill it as a percentage."
+          },
           "description": {
             "type": [
               "string",
@@ -42025,6 +42095,14 @@
             "format": "decimal",
             "description": "Positive, in the major unit of `currency`.",
             "example": "25"
+          },
+          "amounts_decimal": {
+            "type": "object",
+            "description": "The amount in other currencies, by ISO 4217 code: a subscription in a currency with no amount is not given it.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            }
           },
           "currency": {
             "type": "string",
@@ -50067,6 +50145,7 @@
           "filters",
           "family",
           "attributed_to",
+          "counts_money",
           "archived",
           "created_at"
         ],
@@ -50093,6 +50172,10 @@
           "code": {
             "type": "string",
             "description": "Unique per tenant, immutable: what paths and references name the metric by."
+          },
+          "counts_money": {
+            "type": "boolean",
+            "description": "Its usage is an amount of money in the subscription's currency: in whole units, or in\ncents with a unit conversion factor of 100. Required to bill it as a percentage."
           },
           "created_at": {
             "type": "string",
@@ -51086,9 +51169,17 @@
             "description": "In the major unit of `currency`.",
             "example": "25"
           },
+          "amounts_decimal": {
+            "type": "object",
+            "description": "The amount in other currencies, by ISO 4217 code: a subscription in a currency with no amount is not given it.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            }
+          },
           "currency": {
             "type": "string",
-            "description": "ISO 4217. A subscription in another currency is not given it when the offer is its plan's\nasked by default, and refused it when the offer is named or given by a code.",
+            "description": "ISO 4217. A subscription in a currency with no amount is not given it when the offer is\nits plan's asked by default, and refused it when the offer is named or given by a code.",
             "pattern": "^[A-Z]{3}$"
           },
           "id": {
@@ -51124,6 +51215,14 @@
             "format": "decimal",
             "description": "Positive, in the major unit of `currency`.",
             "example": "25"
+          },
+          "amounts_decimal": {
+            "type": "object",
+            "description": "The amount in other currencies, by ISO 4217 code: a subscription in a currency with no amount is not given it.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            }
           },
           "currency": {
             "type": "string",
@@ -52808,6 +52907,14 @@
             "description": "In the major unit of `currency`, as a decimal string.",
             "example": "25"
           },
+          "amounts_decimal": {
+            "type": "object",
+            "description": "The amount in other currencies, by ISO 4217 code: a subscription in a currency with no amount is not given it.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            }
+          },
           "currency": {
             "type": "string",
             "pattern": "^[A-Z]{3}$"
@@ -52843,6 +52950,14 @@
             "format": "decimal",
             "description": "Positive, in the major unit of `currency`, as a decimal string.",
             "example": "25"
+          },
+          "amounts_decimal": {
+            "type": "object",
+            "description": "The amount in other currencies, by ISO 4217 code: a subscription in a currency with no amount is not given it.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            }
           },
           "currency": {
             "type": "string",
@@ -60661,6 +60776,14 @@
             "description": "In the major unit of `currency`.",
             "example": "25"
           },
+          "amounts_decimal": {
+            "type": "object",
+            "description": "The amount in other currencies, by ISO 4217 code: a subscription in a currency with no amount is not given it.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "decimal"
+            }
+          },
           "applied_at": {
             "type": "string",
             "format": "date-time"
@@ -64218,6 +64341,13 @@
               "null"
             ],
             "description": "The event property each invoice line is broken down by; `null` removes it. Refused\n(`403`) when usage breakdowns are not in the organization's plan."
+          },
+          "counts_money": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Refused while a percentage or a price from events bills the metric."
           },
           "description": {
             "type": [
