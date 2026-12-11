@@ -657,7 +657,7 @@
           "Feature requests"
         ],
         "summary": "List feature requests",
-        "description": "The customer's requests, newest first, with the merchant's reply once answered.",
+        "description": "Plan feature.\n\nThe customer's requests, newest first, with the merchant's reply once answered.",
         "operationId": "list_feature_requests",
         "responses": {
           "200": {
@@ -702,14 +702,19 @@
             "customer_token": []
           }
         ],
-        "x-meteroid-edition": "oss"
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
       },
       "post": {
         "tags": [
           "Feature requests"
         ],
         "summary": "Request features",
-        "description": "Asks the merchant for features, a plan or add-ons, from inside its app. Requires the `manage`\nscope.",
+        "description": "Plan feature.\n\nAsks the merchant for features, a plan or add-ons, from inside its app. Requires the `manage`\nscope.",
         "operationId": "create_feature_request",
         "requestBody": {
           "content": {
@@ -788,7 +793,12 @@
             "customer_token": []
           }
         ],
-        "x-meteroid-edition": "oss"
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
       }
     },
     "/api/client/v2/invoices": {
@@ -1626,7 +1636,7 @@
           "Subscriptions"
         ],
         "summary": "Change the plan",
-        "description": "Moves the subscription to another self-serve plan of the pricing page, or another option of\nthe plan held, as the preview reads it. An upgrade the customer pays online answers\n`checkout_required` with the hosted `checkout_url`, the change made once paid; another\nupgrade applies at once and is invoiced; any other change is `scheduled` for the period's\nend. Requires the `manage` scope.",
+        "description": "Plan feature.\n\nMoves the subscription to another self-serve plan of the pricing page, or another option of\nthe plan held, as the preview reads it. An upgrade the customer pays online answers\n`checkout_required` with the hosted `checkout_url`, the change made once paid; another\nupgrade applies at once and is invoiced; any other change is `scheduled` for the period's\nend. Requires the `manage` scope.",
         "operationId": "change_plan",
         "parameters": [
           {
@@ -1703,7 +1713,12 @@
             "customer_token": []
           }
         ],
-        "x-meteroid-edition": "oss"
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
       }
     },
     "/api/client/v2/subscriptions/{id}/plan-change/preview": {
@@ -1712,7 +1727,7 @@
           "Subscriptions"
         ],
         "summary": "Preview a plan change",
-        "description": "What moving to another self-serve plan of the pricing page (or another option of the plan\nheld) would bill and when, nothing written: an upgrade applies at once, prorated; any other\nchange at the period's end. Reads with the `read` scope.",
+        "description": "Plan feature.\n\nWhat moving to another self-serve plan of the pricing page (or another option of the plan\nheld) would bill and when, nothing written: an upgrade applies at once, prorated; any other\nchange at the period's end. Reads with the `read` scope.",
         "operationId": "preview_plan_change",
         "parameters": [
           {
@@ -1788,7 +1803,12 @@
             "customer_token": []
           }
         ],
-        "x-meteroid-edition": "oss"
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
       }
     },
     "/api/client/v2/subscriptions/{id}/usage": {
@@ -2506,7 +2526,8 @@
         "description": "The usage levels a visitor picks between.",
         "required": [
           "name",
-          "levels"
+          "levels",
+          "measures"
         ],
         "properties": {
           "levels": {
@@ -2515,6 +2536,10 @@
               "$ref": "#/components/schemas/CardLevel"
             },
             "description": "By the usage they include, smallest first."
+          },
+          "measures": {
+            "$ref": "#/components/schemas/MetricMeasure",
+            "description": "What its metric measures: for money, a level is an amount in the page's currency and its\noverage rate a share of the amount past it."
           },
           "metric_name": {
             "type": "string",
@@ -3246,6 +3271,35 @@
           }
         }
       },
+      "CustomCardPrice": {
+        "type": "object",
+        "description": "A card's price as written: \"0.7%\", \"of what you invoice\".",
+        "required": [
+          "amount",
+          "lines"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "The big figure: \"0.7%\", \"€15,000\", \"Custom\"."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The line under it: \"per year · up to €3M a year\"."
+          },
+          "detail_hint": {
+            "type": "string",
+            "description": "A tooltip on `detail`."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The lines below, in place of the computed extras."
+          }
+        }
+      },
       "Customer": {
         "type": "object",
         "description": "The customer the token was minted for.",
@@ -3723,6 +3777,10 @@
             "type": "string",
             "format": "decimal",
             "description": "What each unit bills, in the currency's major unit: on a prorated line, `amount` over\n`quantity`. Absent as `quantity` is."
+          },
+          "unit_price_is_rate": {
+            "type": "boolean",
+            "description": "`unit_price` is a rate of `quantity`, an amount of money: `0.029` bills 2.9% of it.\nPresent on such a line only."
           }
         }
       },
@@ -4976,6 +5034,18 @@
         },
         "additionalProperties": false
       },
+      "MetricMeasure": {
+        "type": "string",
+        "description": "What a metric's usage is: a quantity, or an amount of money in the subscription's currency.\nThe portal and pricing pages show money as amounts; a percentage or a price from events bills\nthe sum as an amount either way.",
+        "enum": [
+          "quantity",
+          "money"
+        ],
+        "x-extensible-enum": [
+          "quantity",
+          "money"
+        ]
+      },
       "MetricRef": {
         "type": "object",
         "description": "A metric named by another resource.",
@@ -6000,6 +6070,10 @@
             "type": "string",
             "description": "Where a self-serve card's button leads: the product family's sign-up URL or Meteroid's\nhosted checkout, with `plan`, `currency` and `option` (when the plan sells the option\nshown) as query parameters. For a card with `price.levels`, append `capacity`, the\n`included` of the level picked. Append the visitor's `utm_*` parameters too, so the\npurchase is attributed to its campaign. Absent on a sales-led card (see `contact_url`), or\nwhile the product family has no sign-up URL."
           },
+          "custom_price": {
+            "description": "The price as the operator wrote it, to show in place of `price` (and of \"Custom pricing\"\nwhen the price is hidden).",
+            "$ref": "#/components/schemas/CustomCardPrice"
+          },
           "free": {
             "type": "boolean",
             "description": "Its price is 0 with no other item: nothing to pay."
@@ -6936,7 +7010,7 @@
       },
       "SpendLimitReached": {
         "type": "object",
-        "description": "A spend limit whose usage charges reached its amount (Enterprise edition).",
+        "description": "A spend limit whose usage charges reached its amount.",
         "required": [
           "id",
           "currency",
