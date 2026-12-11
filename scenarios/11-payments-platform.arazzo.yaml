@@ -44,6 +44,7 @@ workflows:
             event_code: "pay_charge_{$inputs.run}"
             aggregation: sum
             aggregation_key: amount
+            counts_money: true
             unit_singular: dollar
             unit_plural: dollars
         successCriteria: [{ condition: $statusCode == 201 }]
@@ -205,6 +206,7 @@ workflows:
             event_code: "pay_ent_charge_{$inputs.run}"
             aggregation: sum
             aggregation_key: amount
+            counts_money: true
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: transactions-metric
         operationId: create_metric
@@ -485,6 +487,7 @@ workflows:
             event_code: "pay_invoice_paid_{$inputs.run}"
             aggregation: sum
             aggregation_key: amount
+            counts_money: true
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: product
         operationId: create_product
@@ -1279,6 +1282,7 @@ workflows:
             event_code: "pay_est_charge_{$inputs.run}"
             aggregation: sum
             aggregation_key: amount
+            counts_money: true
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: transactions-metric
         operationId: create_metric
