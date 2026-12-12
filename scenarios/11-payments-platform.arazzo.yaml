@@ -415,6 +415,16 @@ workflows:
         requestBody:
           payload: { external_id: "pay-scale-{$inputs.run}", name: Initech Travel, currency: USD }
         successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "pay-scale-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "pay-scale-{$inputs.run}"
+            plan: "pay-scale-{$inputs.run}"
+            external_id: "pay-scale-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: payments
         operationId: ingest_events
         requestBody:
@@ -437,16 +447,6 @@ workflows:
           - condition: $response.body#/metrics/0/quantity == "13000.4"
         onFailure:
           - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
-      - stepId: subscribe
-        operationId: create_subscription
-        parameters: [{ name: Idempotency-Key, in: header, value: "pay-scale-sub-{$inputs.run}" }]
-        requestBody:
-          payload:
-            customer: "pay-scale-{$inputs.run}"
-            plan: "pay-scale-{$inputs.run}"
-            external_id: "pay-scale-{$inputs.run}"
-            invoicing: { charge_automatically: false }
-        successCriteria: [{ condition: $statusCode == 201 }]
       # 13,000.40 reaches the 10,000 tier: all of it at 2.5%, 325.01; 2 transactions: 0.60.
       - stepId: upcoming
         operationId: get_upcoming_invoice
