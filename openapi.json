@@ -10429,7 +10429,7 @@
           "Events"
         ],
         "summary": "Ingest Segment events",
-        "description": "For Segment's Webhooks (Actions) destination: one `track` event or up to 4,000, the body\n1 MB at most. `messageId` is the `event_id`, `event` the code, and the customer the alias in\n`context.groupId` (or `groupId`), or in `userId` with `customer=user`. Timestamps follow\n`/events/ingest`.\n\n`rejected` lists refused events at their pointer (`/3/userId`). A `429` ingests nothing;\nafter a `503`, `detail` names the first event not ingested. Resending is safe: events are\ndeduplicated by `messageId` and customer for 35 days. Pick `customer` once per source, or\nthe same events are billed again to other customers.",
+        "description": "Plan feature.\n\nFor Segment's Webhooks (Actions) destination: one `track` event or up to 4,000, the body\n1 MB at most. `messageId` is the `event_id`, `event` the code, and the customer the alias in\n`context.groupId` (or `groupId`), or in `userId` with `customer=user`. Timestamps follow\n`/events/ingest`.\n\n`rejected` lists refused events at their pointer (`/3/userId`). A `429` ingests nothing;\nafter a `503`, `detail` names the first event not ingested. Resending is safe: events are\ndeduplicated by `messageId` and customer for 35 days. Pick `customer` once per source, or\nthe same events are billed again to other customers.",
         "operationId": "ingest_segment_events",
         "parameters": [
           {
@@ -10559,7 +10559,12 @@
             "bearer_auth": []
           }
         ],
-        "x-meteroid-edition": "oss",
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
         "x-idempotency": "optional",
         "x-perseid-ignore": true
       }
@@ -10737,7 +10742,7 @@
           "Feature requests"
         ],
         "summary": "List feature requests",
-        "description": "Newest first unless `order=asc`; filter by status, customer or feature.",
+        "description": "Plan feature.\n\nNewest first unless `order=asc`; filter by status, customer or feature.",
         "operationId": "list_feature_requests",
         "parameters": [
           {
@@ -10860,7 +10865,12 @@
             "bearer_auth": []
           }
         ],
-        "x-meteroid-edition": "oss",
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
         "x-pagination": {
           "cursor": "after",
           "next_cursor": "next_cursor",
@@ -10874,7 +10884,7 @@
           "Feature requests"
         ],
         "summary": "Create a feature request",
-        "description": "A customer asks for features (access, a trial with `trial_days`, or more of a limit with\n`value`), a plan, an add-on or a product. It lands on the customer, open, and sends\n`feature_request.created`.",
+        "description": "Plan feature.\n\nA customer asks for features (access, a trial with `trial_days`, or more of a limit with\n`value`), a plan, an add-on or a product. It lands on the customer, open, and sends\n`feature_request.created`.",
         "operationId": "create_feature_request",
         "requestBody": {
           "content": {
@@ -10967,7 +10977,12 @@
             "bearer_auth": []
           }
         ],
-        "x-meteroid-edition": "oss",
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
         "parameters": [
           {
             "$ref": "#/components/parameters/Idempotency-Key"
@@ -10982,6 +10997,7 @@
           "Feature requests"
         ],
         "summary": "Get a feature request",
+        "description": "Plan feature.",
         "operationId": "get_feature_request",
         "parameters": [
           {
@@ -11040,7 +11056,12 @@
             "bearer_auth": []
           }
         ],
-        "x-meteroid-edition": "oss"
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
       }
     },
     "/api/v2/feature-requests/{id}/accept": {
@@ -11049,7 +11070,7 @@
           "Feature requests"
         ],
         "summary": "Accept a feature request",
-        "description": "Grants a customer override per feature in `grants` (every feature as asked when left out)\nand sends `feature_request.resolved`. The customer is emailed only with `notify_customer`.",
+        "description": "Plan feature.\n\nGrants a customer override per feature in `grants` (every feature as asked when left out)\nand sends `feature_request.resolved`. The customer is emailed only with `notify_customer`.",
         "operationId": "accept_feature_request",
         "parameters": [
           {
@@ -11145,7 +11166,12 @@
             "bearer_auth": []
           }
         ],
-        "x-meteroid-edition": "oss",
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
         "x-idempotency": "optional"
       }
     },
@@ -11155,7 +11181,7 @@
           "Feature requests"
         ],
         "summary": "Decline a feature request",
-        "description": "Sends `feature_request.resolved`. The customer is emailed only with `notify_customer`.",
+        "description": "Plan feature.\n\nSends `feature_request.resolved`. The customer is emailed only with `notify_customer`.",
         "operationId": "decline_feature_request",
         "parameters": [
           {
@@ -11243,7 +11269,12 @@
             "bearer_auth": []
           }
         ],
-        "x-meteroid-edition": "oss",
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
         "x-idempotency": "optional"
       }
     },
