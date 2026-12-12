@@ -6,7 +6,7 @@ source = { repo = "meteroid-oss/enterprise", id = 946937777, target_id = 1407638
 name = "Meteroid Client"
 base_url = "https://api.meteroid.com"
 sdks = ["typescript"]
-auto_merge = false
+auto_merge = true
 # The client API keeps no answer for a customer token.
 idempotency_keys = false
 
