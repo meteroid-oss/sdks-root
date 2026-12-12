@@ -994,8 +994,14 @@ workflows:
         requestBody:
           payload:
             events:
-              - { event_id: "comm-ev-us-{$inputs.run}", code: "comm_ev_sms_{$inputs.run}", customer: "comm-ev-{$inputs.run}", timestamp: "{$inputs.today}T00:00:00Z", properties: { country: US, segments: 1000 } }
-              - { event_id: "comm-ev-mx-{$inputs.run}", code: "comm_ev_sms_{$inputs.run}", customer: "comm-ev-{$inputs.run}", timestamp: "{$inputs.today}T00:30:00Z", properties: { country: MX, segments: 20 } }
+              - { event_id: "comm-ev-us-{$inputs.run}", code: "comm_ev_sms_{$inputs.run}", customer: "comm-ev-{$inputs.run}", properties: { country: US, segments: 1000 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: traffic-later
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "comm-ev-mx-{$inputs.run}", code: "comm_ev_sms_{$inputs.run}", customer: "comm-ev-{$inputs.run}", properties: { country: MX, segments: 20 } }
         successCriteria: [{ condition: $statusCode == 200 }]
       # Oldest first: the US rollup, 1,000 × 0.0079 = 7.90; then Mexico, 20 × 0.10 = 2.00.
       - stepId: events

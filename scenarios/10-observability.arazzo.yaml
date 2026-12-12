@@ -245,17 +245,26 @@ workflows:
           - condition: $response.body#/plan/option == "on_demand"
           # Usage only, billed in arrears: nothing recurring.
           - condition: $response.body#/mrr/amount == 0
+      # Received in order, as reported: the last report counts for the latest.
       - stepId: ingest
         operationId: ingest_events
         requestBody:
           payload:
             events:
-              - { event_id: "obs-hp-1-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", timestamp: "{$inputs.today}T00:05:00Z", properties: { hosts: 8, env: prod } }
-              - { event_id: "obs-hp-2-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", timestamp: "{$inputs.today}T00:10:00Z", properties: { hosts: 12, env: prod } }
-              - { event_id: "obs-hp-3-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", timestamp: "{$inputs.today}T00:15:00Z", properties: { hosts: 10, env: prod } }
+              - { event_id: "obs-hp-1-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", properties: { hosts: 8, env: prod } }
+              - { event_id: "obs-hp-2-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", properties: { hosts: 12, env: prod } }
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/accepted == 3
+          - condition: $response.body#/accepted == 2
+      - stepId: ingest-last
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-hp-3-{$inputs.run}", code: "obs_hp_hosts_{$inputs.run}", customer: "obs-hp-{$inputs.run}", properties: { hosts: 10, env: prod } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 1
       # max(8, 12, 10) = 12.
       - stepId: peak-usage
         operationId: get_customer_usage
@@ -269,7 +278,7 @@ workflows:
           - condition: $response.body#/metrics/0/quantity == "12"
         onFailure:
           - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
-      # The last report, at 00:15: 10.
+      # The last report: 10.
       - stepId: latest-usage
         operationId: get_customer_usage
         parameters:
@@ -856,9 +865,15 @@ workflows:
         requestBody:
           payload:
             events:
-              - { event_id: "obs-ec-1-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", timestamp: "{$inputs.today}T00:01:00Z", properties: { gb: 300, service: api } }
-              - { event_id: "obs-ec-2-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", timestamp: "{$inputs.today}T00:02:00Z", properties: { gb: 200, service: web } }
-              - { event_id: "obs-ec-3-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", timestamp: "{$inputs.today}T00:03:00Z", properties: { gb: 500, service: worker } }
+              - { event_id: "obs-ec-1-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", properties: { gb: 300, service: api } }
+              - { event_id: "obs-ec-2-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", properties: { gb: 200, service: web } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: ingest-worker
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "obs-ec-3-{$inputs.run}", code: "obs_ec_logs_{$inputs.run}", customer: "obs-ec-{$inputs.run}", properties: { gb: 500, service: worker } }
         successCriteria: [{ condition: $statusCode == 200 }]
       # 300 + 200 + 500 = 1000 GB: the 1,000 tier, 1000 × 0.08 = 80 → 8000.
       - stepId: usage-before
@@ -879,6 +894,19 @@ workflows:
           - condition: $response.body#/total == 8000
         onFailure:
           - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 30 }
+      # The worker's batch, received last: its timestamp, which an amendment states again.
+      - stepId: worker-batch
+        operationId: list_customer_usage_events
+        parameters:
+          - { name: id_or_external_id, in: path, value: "obs-ec-{$inputs.run}" }
+          - { name: metric, in: query, value: "obs-ec-logs-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/data/length == 3
+          - condition: $response.body#/data/2/properties/service == "worker"
+        outputs: { timestamp: $response.body#/data/2/timestamp }
       # The worker's batch was 50 GB, not 500: its properties replaced, the timestamp kept.
       - stepId: amend
         operationId: amend_event
@@ -888,7 +916,7 @@ workflows:
         requestBody:
           payload:
             customer: "obs-ec-{$inputs.run}"
-            timestamp: "{$inputs.today}T00:03:00Z"
+            timestamp: $steps.worker-batch.outputs.timestamp
             properties: { gb: 50, service: worker }
         successCriteria: [{ condition: $statusCode == 202 }]
       # The web batch was the api batch sent twice under another id: voided.
