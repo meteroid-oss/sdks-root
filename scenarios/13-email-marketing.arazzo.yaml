@@ -379,31 +379,6 @@ workflows:
         requestBody: { payload: { external_id: "em-over-{$inputs.run}", name: Big List Co, currency: USD } }
         successCriteria: [{ condition: $statusCode == 201 }]
 
-      # The app reports the audience size as it changes; the period counts the largest, 2,800.
-      - stepId: contact-counts
-        operationId: ingest_events
-        requestBody:
-          payload:
-            events:
-              - { event_id: "em-over-1-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2400 } }
-              - { event_id: "em-over-2-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2800 } }
-              - { event_id: "em-over-3-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2650 } }
-        successCriteria:
-          - condition: $statusCode == 200
-          - condition: $response.body#/accepted == 3
-      # Metering is asynchronous: the usage is read back before the subscription bills it.
-      - stepId: usage
-        operationId: get_customer_usage
-        parameters:
-          - { name: id_or_external_id, in: path, value: "em-over-{$inputs.run}" }
-          - { name: from, in: query, value: $inputs.today }
-          - { name: to, in: query, value: $inputs.tomorrow }
-          - { name: metric, in: query, value: "em-ov-contacts-{$inputs.run}" }
-        successCriteria:
-          - condition: $statusCode == 200
-          - condition: $response.body#/metrics/0/quantity == "2800"
-        onFailure:
-          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: subscribe
         operationId: create_subscription
         parameters: [{ name: Idempotency-Key, in: header, value: "em-over-sub-{$inputs.run}" }]
@@ -417,6 +392,31 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/mrr/amount == 6000
+      # The app reports the audience size as it changes; the period counts the largest, 2,800.
+      - stepId: contact-counts
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-over-1-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2400 } }
+              - { event_id: "em-over-2-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2800 } }
+              - { event_id: "em-over-3-{$inputs.run}", code: "em_ov_contacts_{$inputs.run}", customer: "em-over-{$inputs.run}", properties: { count: 2650 } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/accepted == 3
+      # Metering is asynchronous: the usage is read back before the invoice that bills it.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-over-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "em-ov-contacts-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "2800"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       # The next invoice: this period's 300 contacts over 2,500 at 0.025 = 7.50, and next period's
       # level fee in advance, 60: 6,750.
       - stepId: upcoming
@@ -842,28 +842,6 @@ workflows:
         operationId: create_customer
         requestBody: { payload: { external_id: "em-occasional-{$inputs.run}", name: Occasional Sender Co, currency: USD } }
         successCriteria: [{ condition: $statusCode == 201 }]
-      # Sent before the subscription, this period: 8,000 + 4,300 = 12,300 emails.
-      - stepId: campaigns
-        operationId: ingest_events
-        requestBody:
-          payload:
-            events:
-              - { event_id: "em-occ-1-{$inputs.run}", code: "em_pg_campaign_sent_{$inputs.run}", customer: "em-occasional-{$inputs.run}", properties: { recipients: 8000 } }
-              - { event_id: "em-occ-2-{$inputs.run}", code: "em_pg_campaign_sent_{$inputs.run}", customer: "em-occasional-{$inputs.run}", properties: { recipients: 4300 } }
-        successCriteria: [{ condition: $statusCode == 200 }]
-      # Metering is asynchronous: the usage is read back before the subscription bills it.
-      - stepId: usage
-        operationId: get_customer_usage
-        parameters:
-          - { name: id_or_external_id, in: path, value: "em-occasional-{$inputs.run}" }
-          - { name: from, in: query, value: $inputs.today }
-          - { name: to, in: query, value: $inputs.tomorrow }
-          - { name: metric, in: query, value: "em-pg-sends-{$inputs.run}" }
-        successCriteria:
-          - condition: $statusCode == 200
-          - condition: $response.body#/metrics/0/quantity == "12300"
-        onFailure:
-          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: subscribe
         operationId: create_subscription
         parameters: [{ name: Idempotency-Key, in: header, value: "em-occ-sub-{$inputs.run}" }]
@@ -876,6 +854,28 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/mrr/amount == 0
+      # Sent this period: 8,000 + 4,300 = 12,300 emails.
+      - stepId: campaigns
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-occ-1-{$inputs.run}", code: "em_pg_campaign_sent_{$inputs.run}", customer: "em-occasional-{$inputs.run}", properties: { recipients: 8000 } }
+              - { event_id: "em-occ-2-{$inputs.run}", code: "em_pg_campaign_sent_{$inputs.run}", customer: "em-occasional-{$inputs.run}", properties: { recipients: 4300 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # Metering is asynchronous: the usage is read back before the invoice that bills it.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-occasional-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "em-pg-sends-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "12300"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       # 12,300 emails are 3 started packs of 5,000: 3 × 25 = 75, billed at the period's end.
       - stepId: upcoming
         operationId: get_upcoming_invoice
@@ -928,28 +928,6 @@ workflows:
         operationId: create_customer
         requestBody: { payload: { external_id: "em-planner-{$inputs.run}", name: Campaign Planner Co, currency: USD } }
         successCriteria: [{ condition: $statusCode == 201 }]
-      # Sent before the subscription, this period: 8,000 + 4,300 = 12,300 emails.
-      - stepId: campaigns
-        operationId: ingest_events
-        requestBody:
-          payload:
-            events:
-              - { event_id: "em-plan-1-{$inputs.run}", code: "em_es_campaign_sent_{$inputs.run}", customer: "em-planner-{$inputs.run}", properties: { recipients: 8000 } }
-              - { event_id: "em-plan-2-{$inputs.run}", code: "em_es_campaign_sent_{$inputs.run}", customer: "em-planner-{$inputs.run}", properties: { recipients: 4300 } }
-        successCriteria: [{ condition: $statusCode == 200 }]
-      # Metering is asynchronous: the usage is read back before the subscription bills it.
-      - stepId: usage
-        operationId: get_customer_usage
-        parameters:
-          - { name: id_or_external_id, in: path, value: "em-planner-{$inputs.run}" }
-          - { name: from, in: query, value: $inputs.today }
-          - { name: to, in: query, value: $inputs.tomorrow }
-          - { name: metric, in: query, value: "em-es-sends-{$inputs.run}" }
-        successCriteria:
-          - condition: $statusCode == 200
-          - condition: $response.body#/metrics/0/quantity == "12300"
-        onFailure:
-          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: subscribe
         operationId: create_subscription
         parameters: [{ name: Idempotency-Key, in: header, value: "em-plan-sub-{$inputs.run}" }]
@@ -962,6 +940,28 @@ workflows:
         successCriteria:
           - condition: $statusCode == 201
           - condition: $response.body#/mrr/amount == 0
+      # Sent this period: 8,000 + 4,300 = 12,300 emails.
+      - stepId: campaigns
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "em-plan-1-{$inputs.run}", code: "em_es_campaign_sent_{$inputs.run}", customer: "em-planner-{$inputs.run}", properties: { recipients: 8000 } }
+              - { event_id: "em-plan-2-{$inputs.run}", code: "em_es_campaign_sent_{$inputs.run}", customer: "em-planner-{$inputs.run}", properties: { recipients: 4300 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      # Metering is asynchronous: the usage is read back before the invoice that bills it.
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "em-planner-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "em-es-sends-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "12300"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       # 12,300 emails are 3 started packs of 5,000. A campaign to 2,700 more fills the third
       # (15,000): it adds nothing.
       - stepId: estimate-fits
