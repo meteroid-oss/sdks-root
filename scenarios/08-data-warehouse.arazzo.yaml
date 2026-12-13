@@ -310,27 +310,6 @@ workflows:
         operationId: create_customer
         requestBody: { payload: { external_id: "dwh-cap-{$inputs.run}", name: Capacity Analytics, currency: USD } }
         successCriteria: [{ condition: $statusCode == 201 }]
-      - stepId: ingest
-        operationId: ingest_events
-        requestBody:
-          payload:
-            events:
-              - { event_id: "dwh-cap1-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
-              - { event_id: "dwh-cap2-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
-              - { event_id: "dwh-cap3-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
-        successCriteria: [{ condition: $statusCode == 200 }]
-      - stepId: usage
-        operationId: get_customer_usage
-        parameters:
-          - { name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }
-          - { name: from, in: query, value: $inputs.today }
-          - { name: to, in: query, value: $inputs.tomorrow }
-          - { name: metric, in: query, value: "dwh-cap-hours-{$inputs.run}" }
-        successCriteria:
-          - condition: $statusCode == 200
-          - condition: $response.body#/metrics/0/quantity == "17.5"
-        onFailure:
-          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       # MRR spreads the annual fee: 250000 / 12 = 20833.
       - stepId: subscribe
         operationId: create_subscription
@@ -348,6 +327,27 @@ workflows:
           - condition: $response.body#/mrr/amount == 20833
         outputs:
           id: $response.body#/id
+      - stepId: ingest
+        operationId: ingest_events
+        requestBody:
+          payload:
+            events:
+              - { event_id: "dwh-cap1-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-cap2-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-cap3-{$inputs.run}", code: "dwh_cap_query_{$inputs.run}", customer: "dwh-cap-{$inputs.run}", properties: { warehouse: ml, size: l, hours: 2.5 } }
+        successCriteria: [{ condition: $statusCode == 200 }]
+      - stepId: usage
+        operationId: get_customer_usage
+        parameters:
+          - { name: id_or_external_id, in: path, value: "dwh-cap-{$inputs.run}" }
+          - { name: from, in: query, value: $inputs.today }
+          - { name: to, in: query, value: $inputs.tomorrow }
+          - { name: metric, in: query, value: "dwh-cap-hours-{$inputs.run}" }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/metrics/0/quantity == "17.5"
+        onFailure:
+          - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
       # The contract is invoiced up front for the year.
       - stepId: contract-invoice
         operationId: list_invoices
@@ -507,16 +507,28 @@ workflows:
         operationId: create_customer
         requestBody: { payload: { external_id: "dwh-over-{$inputs.run}", name: Overage Analytics, currency: USD } }
         successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-over-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-over-{$inputs.run}"
+            plan: "dwh-over-capacity-{$inputs.run}"
+            external_id: "dwh-over-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
+        outputs:
+          id: $response.body#/id
       # A month-end backfill on a Large warehouse: 125 h × 8 = 1000 credits, plus the usual 50.
       - stepId: ingest
         operationId: ingest_events
         requestBody:
           payload:
             events:
-              - { event_id: "dwh-ov1-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: backfill, size: l, hours: 125 } }
-              - { event_id: "dwh-ov2-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
-              - { event_id: "dwh-ov3-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
-              - { event_id: "dwh-ov4-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+              - { event_id: "dwh-ov1-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", properties: { warehouse: backfill, size: l, hours: 125 } }
+              - { event_id: "dwh-ov2-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-ov3-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-ov4-{$inputs.run}", code: "dwh_over_query_{$inputs.run}", customer: "dwh-over-{$inputs.run}", properties: { warehouse: ml, size: l, hours: 2.5 } }
         successCriteria: [{ condition: $statusCode == 200 }]
       # 125 + 10 + 5 + 2.5 = 142.5 hours.
       - stepId: usage
@@ -531,18 +543,6 @@ workflows:
           - condition: $response.body#/metrics/0/quantity == "142.5"
         onFailure:
           - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
-      - stepId: subscribe
-        operationId: create_subscription
-        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-over-sub-{$inputs.run}" }]
-        requestBody:
-          payload:
-            customer: "dwh-over-{$inputs.run}"
-            plan: "dwh-over-capacity-{$inputs.run}"
-            external_id: "dwh-over-{$inputs.run}"
-            invoicing: { charge_automatically: false }
-        successCriteria: [{ condition: $statusCode == 201 }]
-        outputs:
-          id: $response.body#/id
       - stepId: contract-invoice
         operationId: list_invoices
         parameters: [{ name: subscription, in: query, value: $steps.subscribe.outputs.id }]
@@ -715,14 +715,24 @@ workflows:
           - condition: $response.body#/data/length == 1
           - condition: $response.body#/data/0/amount == 20000
           - condition: $response.body#/data/0/cost/amount == 50000
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-pre-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-pre-{$inputs.run}"
+            plan: "dwh-pre-on-demand-{$inputs.run}"
+            external_id: "dwh-pre-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: ingest
         operationId: ingest_events
         requestBody:
           payload:
             events:
-              - { event_id: "dwh-pre1-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
-              - { event_id: "dwh-pre2-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
-              - { event_id: "dwh-pre3-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+              - { event_id: "dwh-pre1-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-pre2-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-pre3-{$inputs.run}", code: "dwh_pre_query_{$inputs.run}", customer: "dwh-pre-{$inputs.run}", properties: { warehouse: ml, size: l, hours: 2.5 } }
         successCriteria: [{ condition: $statusCode == 200 }]
       - stepId: usage
         operationId: get_customer_usage
@@ -736,16 +746,6 @@ workflows:
           - condition: $response.body#/metrics/0/quantity == "17.5"
         onFailure:
           - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
-      - stepId: subscribe
-        operationId: create_subscription
-        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-pre-sub-{$inputs.run}" }]
-        requestBody:
-          payload:
-            customer: "dwh-pre-{$inputs.run}"
-            plan: "dwh-pre-on-demand-{$inputs.run}"
-            external_id: "dwh-pre-{$inputs.run}"
-            invoicing: { charge_automatically: false }
-        successCriteria: [{ condition: $statusCode == 201 }]
       # 200 − 50 = 150 credits left.
       - stepId: check
         operationId: check_wallet
@@ -882,14 +882,26 @@ workflows:
         operationId: create_customer
         requestBody: { payload: { external_id: "dwh-up-{$inputs.run}", name: Growing Analytics, currency: USD } }
         successCriteria: [{ condition: $statusCode == 201 }]
+      - stepId: subscribe
+        operationId: create_subscription
+        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-up-sub-{$inputs.run}" }]
+        requestBody:
+          payload:
+            customer: "dwh-up-{$inputs.run}"
+            plan: "dwh-up-on-demand-{$inputs.run}"
+            external_id: "dwh-up-{$inputs.run}"
+            invoicing: { charge_automatically: false }
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/mrr/amount == 0
       - stepId: ingest
         operationId: ingest_events
         requestBody:
           payload:
             events:
-              - { event_id: "dwh-up1-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: etl, size: xs, hours: 10 } }
-              - { event_id: "dwh-up2-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: bi, size: m, hours: 5 } }
-              - { event_id: "dwh-up3-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", timestamp: "{$inputs.today}T00:00:01Z", properties: { warehouse: ml, size: l, hours: 2.5 } }
+              - { event_id: "dwh-up1-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", properties: { warehouse: etl, size: xs, hours: 10 } }
+              - { event_id: "dwh-up2-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", properties: { warehouse: bi, size: m, hours: 5 } }
+              - { event_id: "dwh-up3-{$inputs.run}", code: "dwh_up_query_{$inputs.run}", customer: "dwh-up-{$inputs.run}", properties: { warehouse: ml, size: l, hours: 2.5 } }
         successCriteria: [{ condition: $statusCode == 200 }]
       - stepId: usage
         operationId: get_customer_usage
@@ -903,18 +915,6 @@ workflows:
           - condition: $response.body#/metrics/0/quantity == "17.5"
         onFailure:
           - { name: wait-for-metering, type: retry, retryAfter: 2, retryLimit: 15 }
-      - stepId: subscribe
-        operationId: create_subscription
-        parameters: [{ name: Idempotency-Key, in: header, value: "dwh-up-sub-{$inputs.run}" }]
-        requestBody:
-          payload:
-            customer: "dwh-up-{$inputs.run}"
-            plan: "dwh-up-on-demand-{$inputs.run}"
-            external_id: "dwh-up-{$inputs.run}"
-            invoicing: { charge_automatically: false }
-        successCriteria:
-          - condition: $statusCode == 201
-          - condition: $response.body#/mrr/amount == 0
       # On demand so far: 50 credits × $3 = $150 at month end.
       - stepId: upcoming-on-demand
         operationId: get_upcoming_invoice
