@@ -667,12 +667,12 @@ workflows:
           - condition: $response.body#/change == "amendment"
           - condition: $response.body#/total == 4000
       - stepId: schedule
-        operationId: get_subscription_schedule
+        operationId: list_scheduled_changes
         parameters: [{ name: id_or_external_id, in: path, value: "cloud-lv-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/changes/length == 1
-          - condition: $response.body#/changes/0/type == "amendment"
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "amendment"
       # Usage grew after all: the team keeps the 10M level.
       - stepId: keep-level
         operationId: revoke_scheduled_change

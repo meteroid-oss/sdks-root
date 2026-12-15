@@ -885,13 +885,13 @@ workflows:
           scheduled: $response.body#/scheduled_change
       # Until then, Family as before: its price and its six accounts.
       - stepId: schedule
-        operationId: get_subscription_schedule
+        operationId: list_scheduled_changes
         parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/changes/length == 1
-          - condition: $response.body#/changes/0/type == "plan_change"
-          - condition: $response.body#/changes/0/id == $steps.to-duo.outputs.scheduled
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "plan_change"
+          - condition: $response.body#/data/0/id == $steps.to-duo.outputs.scheduled
       - stepId: still-family
         operationId: get_subscription
         parameters: [{ name: id_or_external_id, in: path, value: "cs-noah-{$inputs.run}" }]
