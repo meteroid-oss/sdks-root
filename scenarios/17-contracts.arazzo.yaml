@@ -139,7 +139,7 @@ workflows:
         outputs:
           id: $response.body#/id
       - stepId: timeline
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -157,7 +157,7 @@ workflows:
           launch_end: $response.body#/phases/0/end_date
           standard_start: $response.body#/phases/1/start_date
       - stepId: phases-follow-each-other
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-ramp-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -234,7 +234,7 @@ workflows:
           trial_end: $response.body#/trial/end_date
       # The schedule counts from the trial's end: 5 seats at 20 for a month, then at 40.
       - stepId: timeline
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-trial-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -308,7 +308,7 @@ workflows:
           # A timeline edit names a charge of the plan by its id, as the subscription reads it.
           charge: $response.body#/charges/0/plan_charge
       - stepId: before
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -318,7 +318,7 @@ workflows:
           total: $response.body#/projection/total
           year_end: $response.body#/projection/end_date
       - stepId: preview
-        operationId: preview_subscription_phases
+        operationId: preview_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         requestBody:
           payload:
@@ -333,7 +333,7 @@ workflows:
           total: $response.body#/projection/total
       # A preview writes nothing.
       - stepId: still-none
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -341,7 +341,7 @@ workflows:
           - condition: $response.body#/projection/total == $steps.before.outputs.total
       # A term ending in the past is refused, and the whole batch with it: the ramp too.
       - stepId: refused-batch
-        operationId: edit_subscription_phases
+        operationId: edit_subscription_timeline
         parameters:
           - { name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }
           - { name: Idempotency-Key, in: header, value: "ct-edit-refused-{$inputs.run}" }
@@ -355,14 +355,14 @@ workflows:
         successCriteria:
           - condition: $statusCode == 422
       - stepId: unchanged
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
           - condition: $response.body#/phases/length == 0
           - condition: $response.body#/term == null
       - stepId: edit
-        operationId: edit_subscription_phases
+        operationId: edit_subscription_timeline
         parameters:
           - { name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }
           - { name: Idempotency-Key, in: header, value: "ct-edit-ramp-{$inputs.run}" }
@@ -383,7 +383,7 @@ workflows:
           - condition: $response.body#/projection/total == $steps.preview.outputs.total
       # The same key replays the edit, applied once.
       - stepId: replay
-        operationId: edit_subscription_phases
+        operationId: edit_subscription_timeline
         parameters:
           - { name: id_or_external_id, in: path, value: "ct-edit-{$inputs.run}" }
           - { name: Idempotency-Key, in: header, value: "ct-edit-ramp-{$inputs.run}" }
@@ -505,7 +505,7 @@ workflows:
         onFailure:
           - { name: wait-for-conversion, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: subscription-timeline
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: $steps.converted.outputs.subscription }]
         successCriteria:
           - condition: $statusCode == 200
@@ -602,7 +602,7 @@ workflows:
           - condition: $response.body#/grants/length != $steps.subscribe.outputs.grants
       # The schedule is kept.
       - stepId: schedule-kept
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-offer-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -675,7 +675,7 @@ workflows:
             term: { term_months: 12, auto_renew: false, cancellation: { type: at_term_end } }
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: timeline
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-lock-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -871,7 +871,7 @@ workflows:
             term: { term_months: 3, auto_renew: true, notice_days: 45 }
         successCriteria: [{ condition: $statusCode == 201 }]
       - stepId: timeline
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-notice-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
@@ -880,7 +880,7 @@ workflows:
         outputs:
           term_end: $response.body#/term/term_end
       - stepId: opt-out-late
-        operationId: edit_subscription_phases
+        operationId: edit_subscription_timeline
         parameters:
           - { name: id_or_external_id, in: path, value: "ct-notice-{$inputs.run}" }
           - { name: Idempotency-Key, in: header, value: "ct-notice-late-{$inputs.run}" }
@@ -891,7 +891,7 @@ workflows:
           - condition: $statusCode == 409
           - condition: $response.body#/code == "conflict"
       - stepId: opt-out-waived
-        operationId: edit_subscription_phases
+        operationId: edit_subscription_timeline
         parameters:
           - { name: id_or_external_id, in: path, value: "ct-notice-{$inputs.run}" }
           - { name: Idempotency-Key, in: header, value: "ct-notice-waived-{$inputs.run}" }
@@ -1004,7 +1004,7 @@ workflows:
       # is billed at creation; the projection starts at the next invoice: 500 + 5 x 20 until
       # month three, then 500 + 5 x 40.
       - stepId: timeline
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "ct-tpl-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200

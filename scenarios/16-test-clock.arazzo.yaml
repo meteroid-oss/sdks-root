@@ -804,7 +804,7 @@ workflows:
         onFailure:
           - { name: wait-for-invoice, type: retry, retryAfter: 2, retryLimit: 15 }
       - stepId: term-moved
-        operationId: get_subscription_phases
+        operationId: get_subscription_timeline
         parameters: [{ name: id_or_external_id, in: path, value: "tc-uplift-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200

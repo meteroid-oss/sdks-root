@@ -15099,7 +15099,103 @@
         "x-meteroid-edition": "enterprise"
       }
     },
-    "/api/v2/licenses/{id}/offline": {
+    "/api/v2/licenses/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Licenses"
+        ],
+        "summary": "Revoke a license",
+        "description": "Plan feature.\n\nIt is not renewed again; with `immediately`, the installation drops it on its next refresh.\nRevoking a revoked license changes nothing, but to stop at once one left to run out. The body\nis optional.",
+        "operationId": "revoke_license",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "License id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeLicense"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/License"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundWithKey"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/licenses/{id}/sign-offline": {
       "post": {
         "tags": [
           "Licenses"
@@ -15173,102 +15269,6 @@
           "422": {
             "$ref": "#/components/responses/UnprocessableContentWithKey",
             "description": "A field is refused, or the license is bound to another installation. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "x-badges": [
-          {
-            "name": "Plan feature"
-          }
-        ],
-        "x-meteroid-edition": "enterprise",
-        "x-idempotency": "optional"
-      }
-    },
-    "/api/v2/licenses/{id}/revoke": {
-      "post": {
-        "tags": [
-          "Licenses"
-        ],
-        "summary": "Revoke a license",
-        "description": "Plan feature.\n\nIt is not renewed again; with `immediately`, the installation drops it on its next refresh.\nRevoking a revoked license changes nothing, but to stop at once one left to run out. The body\nis optional.",
-        "operationId": "revoke_license",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "License id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevokeLicense"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Revoked",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/License"
-                }
-              }
-            },
-            "headers": {
-              "Meteroid-Version": {
-                "$ref": "#/components/headers/Meteroid-Version"
-              },
-              "Request-Id": {
-                "$ref": "#/components/headers/Request-Id"
-              },
-              "Idempotent-Replayed": {
-                "$ref": "#/components/headers/Idempotent-Replayed"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundWithKey"
-          },
-          "409": {
-            "$ref": "#/components/responses/IdempotencyConflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/IdempotencyKeyReused"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -27876,7 +27876,7 @@
           "Subscriptions"
         ],
         "summary": "Revoke a cancellation",
-        "description": "Withdraws the cancellation waiting for its date: the subscription renews again. The same as\n`DELETE …/schedule/{id}` with the cancellation's id, without reading the schedule first.",
+        "description": "Withdraws the cancellation waiting for its date: the subscription renews again. The same as\n`DELETE …/scheduled-changes/{id}` with the cancellation's id, without listing them first.",
         "operationId": "revoke_cancellation",
         "parameters": [
           {
@@ -30377,290 +30377,13 @@
         "x-idempotency": "required"
       }
     },
-    "/api/v2/subscriptions/{id_or_external_id}/phases": {
-      "get": {
-        "tags": [
-          "Subscriptions"
-        ],
-        "summary": "Get a subscription's timeline",
-        "description": "Plan feature.\n\nIts phases, dated add-ons and discounts, its contract term, and the invoices its facts bill\nover the next months. A subscription created with phases (its own, its quote's or its plan's\ntemplate) lists each of them in order, the one at offset 0 included: from the billing start\n(the trial's end when there is one), with its label and every charge price and seat floor it\nstated.",
-        "operationId": "get_subscription_phases",
-        "parameters": [
-          {
-            "name": "id_or_external_id",
-            "in": "path",
-            "description": "Subscription id, or its external id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "months",
-            "in": "query",
-            "description": "How far the projection reads, 1 to 60 months; 12 by default.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "maximum": 60,
-              "minimum": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The subscription's timeline",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Timeline"
-                }
-              }
-            },
-            "headers": {
-              "Meteroid-Version": {
-                "$ref": "#/components/headers/Meteroid-Version"
-              },
-              "Request-Id": {
-                "$ref": "#/components/headers/Request-Id"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/InvalidParameter"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "x-badges": [
-          {
-            "name": "Plan feature"
-          }
-        ],
-        "x-meteroid-edition": "enterprise"
-      },
-      "post": {
-        "tags": [
-          "Subscriptions"
-        ],
-        "summary": "Edit a subscription's timeline",
-        "description": "Plan feature.\n\nApplies the edits in order in one transaction: all of them or none. Phases start on renewals\n(any day when prorated); a phase already started is never rewritten. An `Idempotency-Key` is\nrequired: an edit adding an add-on would add it twice on a retry. Once applied, an edit whose\ntimeline cannot be read back answers `202`.",
-        "operationId": "edit_subscription_phases",
-        "parameters": [
-          {
-            "name": "id_or_external_id",
-            "in": "path",
-            "description": "Subscription id, or its external id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TimelineEdit"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The timeline after the edit",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Timeline"
-                }
-              }
-            },
-            "headers": {
-              "Meteroid-Version": {
-                "$ref": "#/components/headers/Meteroid-Version"
-              },
-              "Request-Id": {
-                "$ref": "#/components/headers/Request-Id"
-              },
-              "Idempotent-Replayed": {
-                "$ref": "#/components/headers/Idempotent-Replayed"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenWithKey",
-            "description": "Subscription phases are not included in the plan"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundWithKey"
-          },
-          "409": {
-            "$ref": "#/components/responses/ConflictWithKey",
-            "description": "An opt-out after the notice cutoff without `waive_notice`, or the subscription's state refuses the edit (`subscription_ended`, `subscription_change_pending`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContentWithKey",
-            "description": "An edit is refused, at its pointer. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "x-badges": [
-          {
-            "name": "Plan feature"
-          }
-        ],
-        "x-meteroid-edition": "enterprise",
-        "x-idempotency": "optional"
-      }
-    },
-    "/api/v2/subscriptions/{id_or_external_id}/phases/preview": {
-      "post": {
-        "tags": [
-          "Subscriptions"
-        ],
-        "summary": "Preview a timeline edit",
-        "description": "Plan feature.\n\nWhat the subscription would bill with the edit applied; nothing is written. Refused as the\nedit would be.",
-        "operationId": "preview_subscription_phases",
-        "parameters": [
-          {
-            "name": "id_or_external_id",
-            "in": "path",
-            "description": "Subscription id, or its external id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TimelineEdit"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The invoices the edit would bill",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TimelinePreview"
-                }
-              }
-            },
-            "headers": {
-              "Meteroid-Version": {
-                "$ref": "#/components/headers/Meteroid-Version"
-              },
-              "Request-Id": {
-                "$ref": "#/components/headers/Request-Id"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden2",
-            "description": "Subscription phases are not included in the plan"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict",
-            "description": "An opt-out after the notice cutoff without `waive_notice`, or the subscription's state refuses the edit (`subscription_ended`, `subscription_change_pending`)"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent",
-            "description": "An edit is refused, at its pointer"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "x-badges": [
-          {
-            "name": "Plan feature"
-          }
-        ],
-        "x-meteroid-edition": "enterprise"
-      }
-    },
     "/api/v2/subscriptions/{id_or_external_id}/plan-change": {
       "post": {
         "tags": [
           "Subscriptions"
         ],
         "summary": "Change the plan",
-        "description": "Moves the subscription to another plan, option or version. Seat counts and levels on the new\nplan default to those held. An `Idempotency-Key` is required. Which `when` each direction takes:\n\n- `upgrade` or `lateral`: `immediate` (prorated) or `period_end`.\n- `downgrade` (any fixed fee, credit pack or billing period lower or dropped, or a plan billing\n  nothing): `period_end` only; `immediate` answers 422 `when_refused`. From a plan billing\n  nothing to one that bills is always an `upgrade`.\n- Under a minimum commitment, any direction: `period_end` only.\n- On a given date: a phase from that date (`POST …/phases`, Enterprise), not a `when`.\n\nThe preview answers the `direction` before the change is sent.\n\nWith `checkout`, an immediate upgrade the customer can pay online is sold at a checkout: the\nanswer is `checkout_required` with the checkout's `url`, and the change is made once paid.",
+        "description": "Moves the subscription to another plan, option or version. Seat counts and levels on the new\nplan default to those held. An `Idempotency-Key` is required. Which `when` each direction takes:\n\n- `upgrade` or `lateral`: `immediate` (prorated) or `period_end`.\n- `downgrade` (any fixed fee, credit pack or billing period lower or dropped, or a plan billing\n  nothing): `period_end` only; `immediate` answers 422 `when_refused`. From a plan billing\n  nothing to one that bills is always an `upgrade`.\n- Under a minimum commitment, any direction: `period_end` only.\n- On a given date: a phase from that date (`POST …/timeline`, Enterprise), not a `when`.\n\nThe preview answers the `direction` before the change is sent.\n\nWith `checkout`, an immediate upgrade the customer can pay online is sold at a checkout: the\nanswer is `checkout_required` with the checkout's `url`, and the change is made once paid.",
         "operationId": "change_plan",
         "parameters": [
           {
@@ -31947,14 +31670,14 @@
         "x-meteroid-edition": "oss"
       }
     },
-    "/api/v2/subscriptions/{id_or_external_id}/schedule": {
+    "/api/v2/subscriptions/{id_or_external_id}/scheduled-changes": {
       "get": {
         "tags": [
           "Subscriptions"
         ],
-        "summary": "Get a subscription's schedule",
-        "description": "The changes waiting for their date, soonest first: plan changes, cancellations and amendments\nscheduled for the period's end or a date. `DELETE …/schedule/{id}` revokes one.",
-        "operationId": "get_subscription_schedule",
+        "summary": "List a subscription's scheduled changes",
+        "description": "The changes waiting for their date, soonest first: plan changes, cancellations, amendments and\nphases (Enterprise) scheduled for the period's end or a date. `DELETE\n…/scheduled-changes/{id}` revokes one.",
+        "operationId": "list_scheduled_changes",
         "parameters": [
           {
             "name": "id_or_external_id",
@@ -31972,10 +31695,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schedule"
+                  "$ref": "#/components/schemas/ScheduledChangeList"
                 },
                 "example": {
-                  "changes": [
+                  "data": [
                     {
                       "id": "sev_2KzK0GAhCUDZYhvO5srZ4n",
                       "type": "plan_change",
@@ -32030,13 +31753,13 @@
         "x-meteroid-edition": "oss"
       }
     },
-    "/api/v2/subscriptions/{id_or_external_id}/schedule/{id}": {
+    "/api/v2/subscriptions/{id_or_external_id}/scheduled-changes/{id}": {
       "delete": {
         "tags": [
           "Subscriptions"
         ],
         "summary": "Revoke a scheduled change",
-        "description": "Withdraws a change waiting for its date, by its id in `GET …/schedule` (or the\n`scheduled_change` its change answered): a plan change, an amendment or a cancellation (for a\ncancellation, the same as `POST …/cancel/revoke`). The subscription stays as it is.",
+        "description": "Withdraws a change waiting for its date, by its id in `GET …/scheduled-changes` (or the\n`scheduled_change` its change answered): a plan change, an amendment or a cancellation (for a\ncancellation, the same as `POST …/cancel/revoke`). The subscription stays as it is.",
         "operationId": "revoke_scheduled_change",
         "parameters": [
           {
@@ -32051,7 +31774,7 @@
           {
             "name": "id",
             "in": "path",
-            "description": "The scheduled change's id, as the schedule lists it",
+            "description": "The scheduled change's id, as `GET …/scheduled-changes` lists it",
             "required": true,
             "schema": {
               "type": "string"
@@ -32110,6 +31833,283 @@
           }
         ],
         "x-meteroid-edition": "oss"
+      }
+    },
+    "/api/v2/subscriptions/{id_or_external_id}/timeline": {
+      "get": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Get a subscription's timeline",
+        "description": "Plan feature.\n\nIts phases, dated add-ons and discounts, its contract term, and the invoices its facts bill\nover the next months. A subscription created with phases (its own, its quote's or its plan's\ntemplate) lists each of them in order, the one at offset 0 included: from the billing start\n(the trial's end when there is one), with its label and every charge price and seat floor it\nstated.",
+        "operationId": "get_subscription_timeline",
+        "parameters": [
+          {
+            "name": "id_or_external_id",
+            "in": "path",
+            "description": "Subscription id, or its external id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "months",
+            "in": "query",
+            "description": "How far the projection reads, 1 to 60 months; 12 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 60,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The subscription's timeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidParameter"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
+      },
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Edit a subscription's timeline",
+        "description": "Plan feature.\n\nApplies the edits in order in one transaction: all of them or none. Phases start on renewals\n(any day when prorated); a phase already started is never rewritten. An `Idempotency-Key` is\nrequired: an edit adding an add-on would add it twice on a retry. Once applied, an edit whose\ntimeline cannot be read back answers `202`.",
+        "operationId": "edit_subscription_timeline",
+        "parameters": [
+          {
+            "name": "id_or_external_id",
+            "in": "path",
+            "description": "Subscription id, or its external id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelineEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The timeline after the edit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/Idempotent-Replayed"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenWithKey",
+            "description": "Subscription phases are not included in the plan"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundWithKey"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictWithKey",
+            "description": "An opt-out after the notice cutoff without `waive_notice`, or the subscription's state refuses the edit (`subscription_ended`, `subscription_change_pending`). Also `idempotency_request_in_progress`, `idempotency_response_lost`, `idempotency_response_not_kept`: see the `Idempotency-Key` header."
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentWithKey",
+            "description": "An edit is refused, at its pointer. Also `idempotency_key_reused`: see the `Idempotency-Key` header."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise",
+        "x-idempotency": "optional"
+      }
+    },
+    "/api/v2/subscriptions/{id_or_external_id}/timeline/preview": {
+      "post": {
+        "tags": [
+          "Subscriptions"
+        ],
+        "summary": "Preview a timeline edit",
+        "description": "Plan feature.\n\nWhat the subscription would bill with the edit applied; nothing is written. Refused as the\nedit would be.",
+        "operationId": "preview_subscription_timeline",
+        "parameters": [
+          {
+            "name": "id_or_external_id",
+            "in": "path",
+            "description": "Subscription id, or its external id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelineEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The invoices the edit would bill",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelinePreview"
+                }
+              }
+            },
+            "headers": {
+              "Meteroid-Version": {
+                "$ref": "#/components/headers/Meteroid-Version"
+              },
+              "Request-Id": {
+                "$ref": "#/components/headers/Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden2",
+            "description": "Subscription phases are not included in the plan"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict",
+            "description": "An opt-out after the notice cutoff without `waive_notice`, or the subscription's state refuses the edit (`subscription_ended`, `subscription_change_pending`)"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent",
+            "description": "An edit is refused, at its pointer"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-badges": [
+          {
+            "name": "Plan feature"
+          }
+        ],
+        "x-meteroid-edition": "enterprise"
       }
     },
     "/api/v2/subscriptions/{id_or_external_id}/trial/end": {
@@ -37155,7 +37155,7 @@
       },
       "Cancellation": {
         "type": "object",
-        "description": "A cancellation waiting for its date: revoke it with `POST …/cancel/revoke` (or `DELETE\n…/schedule/{id}`, the same).",
+        "description": "A cancellation waiting for its date: revoke it with `POST …/cancel/revoke` (or `DELETE\n…/scheduled-changes/{id}`, the same).",
         "required": [
           "effective_date",
           "initiated_by_customer"
@@ -59839,22 +59839,6 @@
           "none"
         ]
       },
-      "Schedule": {
-        "type": "object",
-        "description": "The changes of a subscription waiting for their date.",
-        "required": [
-          "changes"
-        ],
-        "properties": {
-          "changes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ScheduledChange"
-            },
-            "description": "Soonest first."
-          }
-        }
-      },
       "ScheduleRollout": {
         "type": "object",
         "required": [
@@ -59907,6 +59891,21 @@
           "type": {
             "$ref": "#/components/schemas/ScheduledChangeType",
             "description": "What it does."
+          }
+        }
+      },
+      "ScheduledChangeList": {
+        "type": "object",
+        "description": "The changes of a subscription waiting for their date, soonest first: not paged.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduledChange"
+            }
           }
         }
       },
@@ -68531,7 +68530,7 @@
     },
     {
       "name": "Subscriptions",
-      "description": "A customer on a plan: its seats, levels, charges and add-ons, changed now or at the period's end, each change previewed first.\n\n**Which endpoint changes what**\n\n| To change | Call |\n|---|---|\n| Its own fields | `PATCH /subscriptions/{id}` |\n| The plan, option or version, now or at the period's end | `POST …/plan-change` |\n| A managed quantity (seats) | `POST …/quantities/{quantity}` |\n| A usage level | `POST …/levels/{product}` |\n| Its charges and add-ons | `POST …/amendments` |\n| Anything from a given date, several changes at once (Enterprise) | `POST …/phases` |\n| An offer or a coupon (Enterprise) | `POST …/offers`, `POST …/coupons` |\n| End a grant or a coupon early | `POST …/grants/{id}/end`, `POST …/coupons/{coupon}/end` |\n| Its trial | `POST …/trial/extend`, `…/trial/end` |\n| Start one created `activation: manual` | `POST …/activate` |\n| End it | `POST …/cancel`; to ask why and offer to stay first (Enterprise), `POST …/cancellation-flow` |\n| Withdraw a change waiting for its date | `DELETE …/schedule/{id}` (a cancellation: `POST …/cancel/revoke`, the same) |\n\nA change with a `…/preview` twin can be priced there first, nothing written."
+      "description": "A customer on a plan: its seats, levels, charges and add-ons, changed now or at the period's end, each change previewed first.\n\n**Which endpoint changes what**\n\n| To change | Call |\n|---|---|\n| Its own fields | `PATCH /subscriptions/{id}` |\n| The plan, option or version, now or at the period's end | `POST …/plan-change` |\n| A managed quantity (seats) | `POST …/quantities/{quantity}` |\n| A usage level | `POST …/levels/{product}` |\n| Its charges and add-ons | `POST …/amendments` |\n| Anything from a given date, several changes at once (Enterprise) | `POST …/timeline` |\n| An offer or a coupon (Enterprise) | `POST …/offers`, `POST …/coupons` |\n| End a grant or a coupon early | `POST …/grants/{id}/end`, `POST …/coupons/{coupon}/end` |\n| Its trial | `POST …/trial/extend`, `…/trial/end` |\n| Start one created `activation: manual` | `POST …/activate` |\n| End it | `POST …/cancel`; to ask why and offer to stay first (Enterprise), `POST …/cancellation-flow` |\n| Withdraw a change waiting for its date | `DELETE …/scheduled-changes/{id}` (a cancellation: `POST …/cancel/revoke`, the same) |\n\nA change with a `…/preview` twin can be priced there first, nothing written."
     },
     {
       "name": "Tenant",

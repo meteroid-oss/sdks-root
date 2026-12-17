@@ -1132,12 +1132,12 @@ workflows:
         outputs:
           change: $response.body#/scheduled_change
       - stepId: scheduled
-        operationId: get_subscription_schedule
+        operationId: list_scheduled_changes
         parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/changes/length == 1
-          - condition: $response.body#/changes/0/type == "plan_change"
+          - condition: $response.body#/data/length == 1
+          - condition: $response.body#/data/0/type == "plan_change"
       - stepId: renewal-downgraded
         operationId: get_upcoming_invoice
         parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
@@ -1156,11 +1156,11 @@ workflows:
           - condition: $response.body#/add_ons/length == 1
           - condition: $response.body#/mrr/amount == 19400
       - stepId: nothing-scheduled
-        operationId: get_subscription_schedule
+        operationId: list_scheduled_changes
         parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
         successCriteria:
           - condition: $statusCode == 200
-          - condition: $response.body#/changes/length == 0
+          - condition: $response.body#/data/length == 0
       - stepId: renewal-kept
         operationId: get_upcoming_invoice
         parameters: [{ name: id_or_external_id, in: path, value: "collab-downgrade-{$inputs.run}" }]
