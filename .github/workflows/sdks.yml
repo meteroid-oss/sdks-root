@@ -6,6 +6,8 @@ on:
     branches: ["main"]
     paths: ["openapi.json","perseid.toml","scenarios/**","client/**",".github/workflows/sdks.yml"]
   workflow_dispatch:
+  repository_dispatch:
+    types: [perseid-released]
 
 permissions:
   contents: read
