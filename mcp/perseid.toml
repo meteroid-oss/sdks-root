@@ -1,0 +1,42 @@
+#:schema https://raw.githubusercontent.com/meteroid-oss/perseid/main/perseid.schema.json
+# The hosted MCP server in meteroid-oss/meteroid-mcp: perseid's mcp pack (code mode: search +
+# execute) over a TypeScript SDK of the enterprise repo's ee/spec/mcp/openapi.json, API v2 and the
+# SQL routes. Neither is published to npm: the repository builds an image from both.
+spec = "openapi.json"
+source = { repo = "meteroid-oss/enterprise", id = 946937777, target_id = 1407638656 }
+name = "Meteroid"
+sdks = ["typescript"]
+release = false
+base_url = "https://api.meteroid.com"
+auto_merge = true
+
+[context]
+mcp_instructions = """
+You act on one Meteroid tenant, as the user who connected you and with what their role and the \
+granted scopes allow. Prices and rates are decimal strings in major units; billed amounts are \
+integers in minor units (cents). Lists are paged by cursor, newest first.
+
+For questions over many records (revenue, MRR, churn, cohorts, top customers, usage trends), use \
+SQL rather than walking lists: `client.sql.retrieveSchema()` gives the `meteroid_public` views \
+and their columns, then `client.sql.query({ sql, maxRows })` runs one read-only ClickHouse \
+query. The schema is large: never return it whole, but read it in the script and return only \
+the names of the views, or the columns of the few you need, e.g. \
+`s.views.filter((v) => names.includes(v.name)).map((v) => [v.name, v.columns.map((c) => c.name)])`; \
+better, look them up and run the query in one script. Prefer aggregating in SQL and returning \
+few rows. SQL needs the `sql` scope; without it \
+the call fails with 403.
+
+Never create, change or delete anything the user did not ask for. Before a write, say what you \
+will do. Routes that charge cards, grant credit or record payments are refused to this connection.
+"""
+
+[typescript]
+package = "@meteroid/mcp-sdk"
+repo = "meteroid-oss/meteroid-mcp"
+path = "sdk"
+
+[targets.mcp]
+wraps = "typescript"
+repo = "meteroid-oss/meteroid-mcp"
+path = "mcp"
+after = "generate"
